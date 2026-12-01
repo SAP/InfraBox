@@ -314,6 +314,8 @@ class Job(Resource):
             pull_request_id = r[3]
             commit_env = r[4]
 
+        data['build']['is_pull_request'] = bool(pull_request_id)
+
         if data['project']['type'] == 'upload':
             r = trace_call('source_upload_query', g.db.execute_one, '''
                 SELECT filename FROM source_upload

@@ -30,7 +30,7 @@ class Job(object):
         self.deployments = None
         self.registries = None
         self.github_host = os.environ.get('GITHUB_HOST', "")
-        self.enable_token_access = os.environ.get('GITHUB_ENABLE_TOKEN_ACCESS', False)
+        self.enable_token_access = os.environ.get('GITHUB_ENABLE_TOKEN_ACCESS', 'false') == 'true'
         self.aborted = False
 
     def load_data(self):
@@ -118,7 +118,10 @@ class Job(object):
 
         self.deployments = data['deployments']
 
-        self.enable_token_access = self.enable_token_access and self.repository.get('github_api_token', None)
+        # Trust server-derived build metadata, never workflow-controlled env vars.
+        self.enable_token_access = (self.enable_token_access
+                                    and bool(self.repository.get('github_api_token'))
+                                    and self.build.get('is_pull_request') is False)
 
     def get_headers(self):
         return {

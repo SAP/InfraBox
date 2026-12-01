@@ -64,3 +64,28 @@ github:
 ```
 
 With this only users who belong to at least one of the organization may be able to login.
+
+## Checkout credentials and build access
+
+`github.token_access` defaults to `false`. The project owner's OAuth token still
+authenticates platform-managed HTTPS checkout, but is not exported to Docker
+build arguments or container environment variables. Setting it to `true` enables
+the legacy token export for trusted, non-PR builds; PR builds never receive that
+export. Deploy the API update before the runner update: runners deny token export
+when the API has not supplied PR metadata. SSH checkout and fallback remain supported.
+
+HTTPS credentials are scoped to the project's repository. Administrators must
+explicitly allow other private repositories needed by submodules or nested git
+jobs, using canonical HTTPS URLs on the configured GitHub host:
+
+```yaml
+github:
+    token_access: false
+    token_repositories:
+        - https://github.example.com/team/private-dependency.git
+```
+
+This deployment-wide list grants checkout access using each project's owner's
+token; keep it narrow. Tokens are not stored in source Git configuration or child
+job metadata. Existing historical metadata may contain old tokens; revoke and
+replace affected OAuth tokens after deploying the fix.

@@ -401,6 +401,9 @@ https://{{- required "host is required" .Values.host -}}:{{- .Values.port -}}
 -
     name: GITHUB_ENABLE_TOKEN_ACCESS
     value: {{ .Values.github.token_access | quote}}
+-
+    name: GITHUB_TOKEN_REPOSITORIES
+    value: {{ .Values.github.token_repositories | default list | toJson | quote }}
 {{ end }}
 {{ end }}
 
