@@ -111,13 +111,13 @@ spec:
                     name: REGISTRY_STORAGE_SWIFT_USERNAME
                     valueFrom:
                         secretKeyRef:
-                            name: infrabox-swift-credentials
+                            name: {{ include "swift_secret_name" . }}
                             key: username
                 -
                     name: REGISTRY_STORAGE_SWIFT_PASSWORD
                     valueFrom:
                         secretKeyRef:
-                            name: infrabox-swift-credentials
+                            name: {{ include "swift_secret_name" . }}
                             key: password
                 {{ end }}
                 {{ if .Values.storage.azure.enabled }}
