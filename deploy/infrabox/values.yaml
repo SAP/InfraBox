@@ -142,10 +142,21 @@ storage:
         #swift container name
         container_name: # <REQUIRED>
 
-        #username
+        # Use External Secrets Operator instead of credentials in Helm values.
+        # The referenced SecretStore must already exist and be ready.
+        external_secret:
+            enabled: false
+            store_name: ""
+            store_kind: ClusterSecretStore
+            remote_key: ""
+            username_property: username
+            password_property: password
+            refresh_interval: 1h
+
+        #username (required unless external_secret.enabled)
         username: # <REQUIRED>
 
-        #password
+        #password (required unless external_secret.enabled)
         password: # <REQUIRED>
 
 # PostgreSQL Database configuration. Use either Google's CloudSQL or any other PostgreSQL Database

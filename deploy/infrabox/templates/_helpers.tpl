@@ -208,6 +208,14 @@ https://{{- required "host is required" .Values.host -}}:{{- .Values.port -}}
 {{ end }}
 {{ end }}
 
+{{- define "swift_secret_name" -}}
+{{- if .Values.storage.swift.external_secret.enabled -}}
+infrabox-swift-external-credentials
+{{- else -}}
+infrabox-swift-credentials
+{{- end -}}
+{{- end -}}
+
 {{ define "env_swift" }}
 -
     name: INFRABOX_STORAGE_SWIFT_ENABLED
@@ -232,13 +240,13 @@ https://{{- required "host is required" .Values.host -}}:{{- .Values.port -}}
     name: INFRABOX_STORAGE_SWIFT_USERNAME
     valueFrom:
         secretKeyRef:
-            name: infrabox-swift-credentials
+            name: {{ include "swift_secret_name" . }}
             key: username
 -
     name: INFRABOX_STORAGE_SWIFT_PASSWORD
     valueFrom:
         secretKeyRef:
-            name: infrabox-swift-credentials
+            name: {{ include "swift_secret_name" . }}
             key: password
 {{ end }}
 {{ end }}
