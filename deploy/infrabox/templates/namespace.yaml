@@ -6,7 +6,7 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Values.system_namespace }}
-{{ if and .Values.database.cloudsql.enabled .Values.database.cloudsql.external_secret.enabled }}
+{{ if or (and .Values.database.cloudsql.enabled .Values.database.cloudsql.external_secret.enabled) (and .Values.storage.gcs.enabled .Values.storage.gcs.external_secret.enabled) }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 {{ end }}

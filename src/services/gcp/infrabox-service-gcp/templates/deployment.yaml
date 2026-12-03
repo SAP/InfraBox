@@ -68,4 +68,4 @@ spec:
       volumes:
       - name: service-account
         secret:
-          secretName: "infrabox-service-gcp-sa"
+          secretName: {{ required "serviceAccountSecretName is required" .Values.serviceAccountSecretName | quote }}

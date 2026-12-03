@@ -1,16 +1,10 @@
 {{ define "db_job" }}
+{{- $nativeCloudSQL := and .Values.database.cloudsql.enabled (semverCompare ">=1.29-0" .Capabilities.KubeVersion.Version) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
     name: infrabox-db-migration
     namespace: {{ template "system_namespace" . }}
-    # {{ if .Values.database.cloudsql.enabled }}
-    # # The cloudsql proxy does not stop and helm would time out
-    # {{ else }}
-    # annotations:
-    #     "helm.sh/hook": "pre-install,pre-upgrade" # use the pre-install hook, otherwise the e2e test installation may hang
-    #     "helm.sh/hook-delete-policy": "before-hook-creation"
-    # {{ end }}
     # post-install hook may cause the e2e test installation hang, 
     # because scheduler is crashing since there is no database table
     # But pre-install hook doesn't work either, since this job needs objects like rsa secrets
@@ -25,8 +19,17 @@ spec:
             name: infrabox-db-migration
         spec:
             {{ include "imagePullSecret" . | indent 8 }}
+            {{ if $nativeCloudSQL }}
+            # Native sidecars stop when the migration container finishes.
+            initContainers:
+            {{- $proxy := first (include "containers_database" . | fromYamlArray) }}
+            {{- $_ := set $proxy "restartPolicy" "Always" }}
+            {{ toYaml (list $proxy) | nindent 12 }}
+            {{ end }}
             containers:
+            {{ if not $nativeCloudSQL }}
             {{ include "containers_database" . | indent 12 }}
+            {{ end }}
             -
                 name: migrate
                 image: {{ include "image_repository" . }}/db:{{ include "image_tag" . }}
