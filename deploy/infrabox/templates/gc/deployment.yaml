@@ -37,5 +37,10 @@ spec:
                 {{ include "env_s3" . | indent 16 }}
                 {{ include "env_azure" . | indent 16 }}
                 {{ include "env_swift" . | indent 16 }}
+                {{ if .Values.storage.gcs.enabled }}
+                volumeMounts:
+                {{ include "mounts_gcs" . | indent 16 }}
+                {{ end }}
             volumes:
                 {{ include "volumes_database" . | indent 16 }}
+                {{ include "volumes_gcs" . | indent 16 }}

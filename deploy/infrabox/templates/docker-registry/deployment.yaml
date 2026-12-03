@@ -172,5 +172,5 @@ spec:
                 -
                     name: gcs-service-account
                     secret:
-                        secretName: infrabox-gcs
+                        secretName: {{ include "gcs_secret_name" . }}
                 {{ end }}

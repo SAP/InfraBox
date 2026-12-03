@@ -117,7 +117,7 @@ https://{{- required "host is required" .Values.host -}}:{{- .Values.port -}}
 -
     name: gcs-service-account
     secret:
-        secretName: infrabox-gcs
+        secretName: {{ include "gcs_secret_name" . }}
 {{ end }}
 {{ end }}
 
@@ -474,6 +474,14 @@ infrabox-swift-credentials
             name: infrabox-admin
             key: password
 {{ end }}
+
+{{- define "gcs_secret_name" -}}
+{{- if .Values.storage.gcs.external_secret.enabled -}}
+infrabox-gcs-external-credentials
+{{- else -}}
+infrabox-gcs
+{{- end -}}
+{{- end -}}
 
 {{- define "cloudsql_secret_name" -}}
 {{- if .Values.database.cloudsql.external_secret.enabled -}}

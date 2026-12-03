@@ -1,5 +1,8 @@
 replicaCount: 1
 
+# Secret containing service_account.json; may be synchronized by External Secrets.
+serviceAccountSecretName: infrabox-service-gcp-sa
+
 image:
   repository: quay.io/infrabox/service-gcp
   tag: latest
