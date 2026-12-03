@@ -23,6 +23,7 @@ from pyinfrabox.docker_compose import create_from
 from infrabox_job.stats import StatsCollector
 from infrabox_job.process import ApiConsole, Failure, Error
 from infrabox_job.job import Job
+from infrabox_job.git_credentials import github_url, git_environment
 from infrabox_job import find_infrabox_file
 
 from pyinfraboxutils.testresult import Parser as TestresultParser
@@ -166,24 +167,24 @@ class RunJob(Job):
         if sub_path:
             mount_repo_dir = os.path.join(mount_repo_dir, sub_path)
 
-        if os.environ['INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES'] == 'true':
-            c.execute(('git', 'config', '--global', 'http.sslVerify', 'false'), show=True)
+        https_url = github_url(clone_url, self.github_host)
+        git_env = (dict(os.environ, GIT_SSL_NO_VERIFY='true')
+                   if os.environ['INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES'] == 'true' else None)
+        ssh_env = git_env
+        ssh_fallback = None
+        if https_url and token:
+            if clone_url != https_url:
+                ssh_fallback = clone_url
+            clone_url = https_url
+            # Only deployment administrators can extend the checkout allowlist.
+            repositories = json.loads(os.environ.get('GITHUB_TOKEN_REPOSITORIES', '[]'))
+            repositories = [self.repository.get('clone_url')] + repositories
+            git_env = git_environment(self.github_host, token, repositories)
 
-        if token and clone_url.startswith("http"):
-            schema, url = clone_url.split("://")
-            clone_url = schema + "://" + token + '@' + url
-
-        https_fallback = None
-        if token and self.github_host:
-            for prefix in ('git@%s:' % self.github_host, 'ssh://git@%s/' % self.github_host):
-                if clone_url.startswith(prefix):
-                    https_fallback = 'https://%s@%s/%s' % (token, self.github_host, clone_url[len(prefix):])
-                    break
-
-        # Only clean up a failed clone if its destination was absent or empty.
-        if https_fallback and os.path.lexists(mount_repo_dir):
+        # Never remove an existing checkout when retrying with the SSH key.
+        if ssh_fallback and os.path.lexists(mount_repo_dir):
             if os.path.islink(mount_repo_dir) or not os.path.isdir(mount_repo_dir) or os.listdir(mount_repo_dir):
-                https_fallback = None
+                ssh_fallback = None
 
         cmd = ['git', 'clone']
 
@@ -195,16 +196,17 @@ class RunJob(Job):
 
         cmd += [clone_url, mount_repo_dir]
         try:
-            c.execute_mask(cmd, show=True, retry=https_fallback is None, mask=token)
+            c.execute(cmd, show=True, retry=ssh_fallback is None, env=git_env)
         except Exception:
-            if not https_fallback:
+            if not ssh_fallback:
                 raise
-            c.collect('SSH clone failed, retrying with HTTPS and GitHub token', show=True)
+            c.collect('HTTPS clone with GitHub token failed, retrying with SSH key', show=True)
             if os.path.isdir(mount_repo_dir):
                 shutil.rmtree(mount_repo_dir)
-            clone_url = https_fallback
+            clone_url = ssh_fallback
+            git_env = ssh_env
             cmd[-2] = clone_url
-            c.execute_mask(cmd, show=True, retry=True, mask=token)
+            c.execute(cmd, show=True, retry=True, env=git_env)
 
         if ref:
             cmd = ['git', 'fetch']
@@ -213,25 +215,26 @@ class RunJob(Job):
                 cmd += ['--depth=10']
 
             cmd += [clone_url, ref]
-            c.execute_mask(cmd, cwd=mount_repo_dir, show=True, retry=True, mask=token)
+            c.execute(cmd, cwd=mount_repo_dir, show=True, retry=True, env=git_env)
 
-        c.execute_mask(['git', 'config', 'remote.origin.url', clone_url], cwd=mount_repo_dir, show=True, mask=token)
+        c.execute(['git', 'config', 'remote.origin.url', clone_url],
+                  cwd=mount_repo_dir, show=True, env=git_env)
         c.execute(['git', 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
-                  cwd=mount_repo_dir, show=True)
+                  cwd=mount_repo_dir, show=True, env=git_env)
         try:
-            c.execute(['git', 'fetch', 'origin', commit], cwd=mount_repo_dir, show=True, retry=False)
+            c.execute(['git', 'fetch', 'origin', commit], cwd=mount_repo_dir, show=True, retry=False, env=git_env)
         except Exception:
             c.collect("failed fetching commit: %s, trying to fetch full history and retry" % commit)
-            c.execute(['git', 'fetch'], cwd=mount_repo_dir, show=True, retry=True)
-            c.execute(['git', 'fetch', 'origin', commit], cwd=mount_repo_dir, show=True, retry=True)
+            c.execute(['git', 'fetch'], cwd=mount_repo_dir, show=True, retry=True, env=git_env)
+            c.execute(['git', 'fetch', 'origin', commit], cwd=mount_repo_dir, show=True, retry=True, env=git_env)
 
         cmd = ['git', 'checkout', '-qf', commit]
 
-        c.execute(cmd, cwd=mount_repo_dir, show=True)
+        c.execute(cmd, cwd=mount_repo_dir, show=True, env=git_env)
 
         if submodules:
-            c.execute(['git', 'submodule', 'init', '-q'], cwd=mount_repo_dir, show=True, retry=True)
-            c.execute(['git', 'submodule', 'update', '-q'], cwd=mount_repo_dir, show=True, retry=True)
+            c.execute(['git', 'submodule', 'init', '-q'], cwd=mount_repo_dir, show=True, retry=True, env=git_env)
+            c.execute(['git', 'submodule', 'update', '-q'], cwd=mount_repo_dir, show=True, retry=True, env=git_env)
 
 
     def get_source(self):
@@ -252,9 +255,7 @@ class RunJob(Job):
             repo_clone = def_repo.get('clone', True)
             repo_submodules = def_repo.get('submodules', True)
             full_history = def_repo.get('full_history', None)
-            github_token = def_repo.get('github_api_token', None)
-            if not github_token:
-                github_token = self.repository.get('github_api_token', None)
+            github_token = self.repository.get('github_api_token', None)
             if full_history is None:
                 full_history = repo.get('full_history', False)
 
@@ -328,19 +329,19 @@ class RunJob(Job):
             return
         if not self.enable_token_access:
             self.console.collect("Github token not configured", show=True)
+            self.environment['GITHUB_BASE_URL'] = "https://" + self.github_host
+            return
         token = self.repository.get('github_api_token', None)
         github_url = "https://" + self.github_host
 
         if token:
             self.console.collect("GITHUB_OAUTH_TOKEN=********", show=True)
-            github_url = "https://" + token + '@' + self.github_host
+            github_url = "https://" + token + ':x-oauth-basic@' + self.github_host
             self.console.collect("GITHUB_BASE_URL=" + github_url.replace(token, '********'), show=True)
         else:
             self.console.collect("GITHUB_BASE_URL=" + github_url, show=True)
 
-        cmd = ["git", "config", "--global", 'url."' + github_url + '".insteadOf', '"https://' + self.github_host + '"']
         if token:
-            self.console.execute_mask(cmd, show=True, mask=token)
             self.environment['GITHUB_OAUTH_TOKEN'] = token
 
         self.environment['GITHUB_BASE_URL'] = github_url
@@ -1239,16 +1240,21 @@ class RunJob(Job):
             infrabox_paths = {}
 
         self.rewrite_depends_on(data)
+        # Old jobs may contain an owner's token in repo metadata. Never propagate it.
+        if repo is not None:
+            repo = {key: value for key, value in repo.items() if key != 'github_api_token'}
 
         jobs = []
         for job in data['jobs']:
             job['id'] = str(uuid.uuid4())
             job['avg_duration'] = 0
 
-            if job.get('repo', None):
+            if job.get('repo', None) and repo is not None:
                 job['repo'].update(repo)
             else:
-                job['repo'] = repo
+                job['repo'] = dict(repo) if repo is not None else None
+            if job['repo'] is not None:
+                job['repo'].pop('github_api_token', None)
 
             job['infrabox_context'] = os.path.normpath(infrabox_context)
 
@@ -1274,15 +1280,7 @@ class RunJob(Job):
                 c.execute(['rm', '-rf', new_repo_path])
                 os.makedirs(new_repo_path)
 
-                github_token = None
-                if job.get('repo', None):
-                    try:
-                        github_token = job['repo'].get('github_api_token', None)
-                    except:
-                        pass
-
-                if not github_token:
-                    github_token = self.repository.get('github_api_token', None)
+                github_token = self.repository.get('github_api_token', None)
 
                 self.clone_repo(job['commit'], clone_url, branch, None, True, sub_path, token=github_token)
 
@@ -1308,8 +1306,7 @@ class RunJob(Job):
                     "commit": job['commit'],
                     "infrabox_file": ib_file,
                     "full_history": True,
-                    "branch": job.get('branch', None),
-                    "github_api_token": self.repository.get('github_api_token', None)
+                    "branch": job.get('branch', None)
                 }
 
                 new_infrabox_context = os.path.dirname(ib_path)

@@ -25,6 +25,25 @@ class JobRequestTest(unittest.TestCase):
         self.job = Job()
 
     @patch('infrabox_job.job.time.sleep')
+    def test_pull_request_metadata_blocks_token_access_even_with_spoofed_environment(self, _sleep):
+        for build, expected in (({'is_pull_request': True}, False),
+                                ({'is_pull_request': False}, True), ({}, False)):
+            with self.subTest(build=build):
+                self.job.enable_token_access = True
+                response = Mock(status_code=200)
+                response.json.return_value = {
+                    'job': {'id': 'test-job'}, 'project': {}, 'build': build,
+                    'repository': {'github_api_token': 'test-token'}, 'commit': {},
+                    'dependencies': [], 'parents': [], 'secrets': {},
+                    'env_vars': {'INFRABOX_GITHUB_PULL_REQUEST': 'false'},
+                    'registries': [], 'deployments': [],
+                }
+                with patch('infrabox_job.job.requests.get', return_value=response), \
+                        redirect_stdout(io.StringIO()):
+                    self.job.load_data()
+                self.assertIs(self.job.enable_token_access, expected)
+
+    @patch('infrabox_job.job.time.sleep')
     def test_timeout_is_flushed_before_retry_and_success_still_loads_secrets(self, _sleep):
         output = io.StringIO()
         flushed_output = []
