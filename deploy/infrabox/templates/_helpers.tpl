@@ -126,7 +126,7 @@ https://{{- required "host is required" .Values.host -}}:{{- .Values.port -}}
 -
     name: cloudsql-instance-credentials
     secret:
-        secretName: infrabox-cloudsql-instance-credentials
+        secretName: {{ include "cloudsql_secret_name" . }}
 -
     name: cloudsql
     emptyDir:
@@ -474,6 +474,14 @@ infrabox-swift-credentials
             name: infrabox-admin
             key: password
 {{ end }}
+
+{{- define "cloudsql_secret_name" -}}
+{{- if .Values.database.cloudsql.external_secret.enabled -}}
+infrabox-cloudsql-external-credentials
+{{- else -}}
+infrabox-cloudsql-instance-credentials
+{{- end -}}
+{{- end -}}
 
 {{ define "containers_database" }}
 {{ if .Values.database.cloudsql.enabled }}

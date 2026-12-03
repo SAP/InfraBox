@@ -177,7 +177,16 @@ database:
         # The instance connection name
         instance_connection_name: # <REQUIRED>
 
-        # base64 encoded service account .json file
+        # Synchronize the service account JSON from an external secret store.
+        external_secret:
+            enabled: false
+            refresh_interval: 1h
+            store_name: vault-backend
+            store_kind: ClusterSecretStore
+            remote_key:
+            property: credential
+
+        # base64 encoded service account .json file (required unless external_secret.enabled)
         service_account: # <REQUIRED>
 
     postgres:
