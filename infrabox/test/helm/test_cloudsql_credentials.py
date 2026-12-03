@@ -22,7 +22,7 @@ class CloudSQLCredentialsTest(unittest.TestCase):
                        'hostname': 'gerrit.example.test', 'username': 'testuser'},
         }
         return subprocess.run(
-            ['helm', 'template', 'test', str(CHART), '-f', '-'],
+            ['helm', 'template', 'test', str(CHART), '--kube-version', '1.36.5', '-f', '-'],
             input=yaml.safe_dump(values), text=True, capture_output=True, check=False)
 
     def config(self):
@@ -41,7 +41,7 @@ class CloudSQLCredentialsTest(unittest.TestCase):
             if doc['kind'] not in ('Deployment', 'Job'):
                 continue
             spec = doc['spec']['template']['spec']
-            for container in spec['containers']:
+            for container in spec.get('initContainers', []) + spec['containers']:
                 if container['name'] != 'cloudsql-proxy':
                     continue
                 self.assertIn('-credential_file=/secrets/cloudsql/credentials.json', container['command'])
