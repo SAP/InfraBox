@@ -227,8 +227,18 @@ gerrit:
     # Username
     username: # <REQUIRED>
 
+    # Synchronize the SSH key and username from an external secret store.
+    external_secret:
+        enabled: false
+        refresh_interval: 1h
+        store_name: vault-backend
+        store_kind: ClusterSecretStore
+        remote_key:
+        private_key_property: id_rsa
+        username_property: git_user
+
     # base64 encoded private key for connecting to gerrit
-    private_key: # <REQUIRED>
+    private_key: # <REQUIRED unless external_secret.enabled>
 
     # Port
     port: 29418
