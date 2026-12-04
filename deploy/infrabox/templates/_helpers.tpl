@@ -284,7 +284,14 @@ infrabox-swift-credentials
     value: /home/infrabox/.ssh/id_rsa
 -
     name: INFRABOX_GERRIT_USERNAME
+{{ if .Values.gerrit.external_secret.enabled }}
+    valueFrom:
+        secretKeyRef:
+            name: infrabox-gerrit-ssh
+            key: username
+{{ else }}
     value: {{ required "gerrit.username is required" .Values.gerrit.username }}
+{{ end }}
 -
     name: INFRABOX_GERRIT_PORT
     value: {{ default "29418" .Values.gerrit.port | quote }}
