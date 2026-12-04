@@ -42,12 +42,27 @@ spec:
                 {{ include "env_general" . | indent 16 }}
                 {{ include "env_cluster" . | indent 16 }}
                 {{ include "env_ha" . | indent 16 }}
+                {{- if .Values.github.app.enabled }}
+                - name: INFRABOX_GITHUB_APP_ENABLED
+                  value: "true"
+                - name: INFRABOX_GITHUB_APP_CREDENTIALS_PATH
+                  value: /var/run/secrets/infrabox.net/github-app
+                volumeMounts:
+                - name: github-app-credentials
+                  mountPath: /var/run/secrets/infrabox.net/github-app
+                  readOnly: true
+                {{- end }}
                 resources:
                     requests:
                         memory: "256Mi"
                         cpu: "200m"
             volumes:
                 {{ include "volumes_database" . | indent 16 }}
+                {{- if .Values.github.app.enabled }}
+                - name: github-app-credentials
+                  secret:
+                    secretName: {{ required "github.app.secret_name is required" .Values.github.app.secret_name | quote }}
+                {{- end }}
 {{ end }}
 {{ end }}
 

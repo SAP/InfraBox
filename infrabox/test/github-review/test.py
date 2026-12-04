@@ -9,6 +9,7 @@ import sys
 sys.modules['pyinfraboxutils.dbpool'] = mock.Mock()
 
 from review import handle_job_update
+from test_github_app import GitHubAppTest
 
 class MockResponse(object):
     def __init__(self, status_code):
@@ -187,6 +188,28 @@ class TestIt(unittest.TestCase):
             self.job_state = s
             self.expected_github_status = 'failure'
             self.run_github_status_post_succeeded()
+
+    @mock.patch('review.get_github_app')
+    @mock.patch('review.execute_sql')
+    def test_app_status_does_not_query_owner_token(self, execute_sql, get_app):
+        app = get_app.return_value
+        app.post_status.return_value = MockResponse(201)
+        execute_sql.side_effect = [[self.job_data], [self.project_data], [self.build_data],
+                                   [self.commit_data], [self.cluster_data]]
+        self.assertTrue(handle_job_update(None, self.event))
+        self.assertFalse(any('github_api_token' in call.args[1] for call in execute_sql.call_args_list))
+        self.assertEqual(app.post_status.call_args.args[1]['state'], 'pending')
+
+    @mock.patch('review.requests.post')
+    @mock.patch('review.get_github_app')
+    @mock.patch('review.execute_sql')
+    def test_app_failure_never_falls_back_to_owner(self, execute_sql, get_app, post):
+        get_app.return_value.post_status.side_effect = RuntimeError('App authentication unavailable')
+        execute_sql.side_effect = [[self.job_data], [self.project_data], [self.build_data],
+                                   [self.commit_data], [self.cluster_data]]
+        self.assertFalse(handle_job_update(None, self.event))
+        post.assert_not_called()
+        self.assertFalse(any('github_api_token' in call.args[1] for call in execute_sql.call_args_list))
 
 
 if __name__ == '__main__':

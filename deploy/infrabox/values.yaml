@@ -251,10 +251,10 @@ github:
     # Enable Github
     enabled: false
 
-    # Client ID of you Github App
+    # Client ID of the existing Github OAuth application
     client_id: # <REQUIRED>
 
-    # Client Secret of your Github App
+    # Client Secret of the existing Github OAuth application
     client_secret: # <REQUIRED>
 
     # A secret for the webhooks
@@ -278,6 +278,20 @@ github:
     host: github.com
 
     token_access: false
+
+    # GitHub App authentication for commit status reporting only.
+    app:
+        enabled: false
+        secret_name: infrabox-github-app
+        external_secret:
+            enabled: false
+            refresh_interval: 1h
+            store_name: vault-backend
+            store_kind: ClusterSecretStore
+            remote_key:
+            app_id_property: app_id
+            installation_id_property: installation_id
+            private_key_property: private_key
 
 
 # General Account configuration
