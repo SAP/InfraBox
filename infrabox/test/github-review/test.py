@@ -1,9 +1,11 @@
 # pylint: disable=attribute-defined-outside-init,relative-import
 import unittest
 import copy
+import json
 from unittest import mock
 import xmlrunner
 import sys
+from urllib.parse import unquote, urlsplit
 
 # dbpool will need some envs, so we mock it
 sys.modules['pyinfraboxutils.dbpool'] = mock.Mock()
@@ -188,6 +190,38 @@ class TestIt(unittest.TestCase):
             self.job_state = s
             self.expected_github_status = 'failure'
             self.run_github_status_post_succeeded()
+
+    @mock.patch('review.get_github_app', return_value=None)
+    @mock.patch('review.requests.post')
+    @mock.patch('review.execute_sql')
+    def test_restarted_children_keep_separate_statuses(self, execute_sql, post, _get_app):
+        post.return_value = MockResponse(201)
+        updates = [
+            ('Create Jobs', 'finished', 'Job: Create Jobs'),
+            ('gen', 'failure', 'Job: gen'),
+            ('gen.1', 'finished', 'Job: gen'),
+            ('gen/deploy-aws-eu-live', 'failure', 'Job: gen/deploy-aws-eu-live'),
+            ('gen.1/deploy-aws-eu-live', 'failure', 'Job: gen/deploy-aws-eu-live'),
+            ('gen.1/deploy-aws-eu-live.2', 'failure', 'Job: gen/deploy-aws-eu-live'),
+            ('gen.1/deploy-az-xm8-live', 'finished', 'Job: gen/deploy-az-xm8-live'),
+            ('gen.12/group.2/test.3', 'finished', 'Job: gen/group/test'),
+        ]
+        statuses = {}
+        for name, state, context in updates:
+            with self.subTest(name=name):
+                self.job_data.update(name=name, state=state)
+                execute_sql.side_effect = [[self.job_data], [self.project_data], [self.build_data],
+                                           [self.token_data], [self.commit_data], [self.cluster_data]]
+                self.assertTrue(handle_job_update(None, self.event))
+                payload = json.loads(post.call_args.kwargs['data'])
+                self.assertEqual(payload['context'], context)
+                self.assertEqual(unquote(urlsplit(payload['target_url']).fragment),
+                                 '/project/projectname/build/123/123/job/' + name)
+                statuses[payload['context']] = payload['state']
+
+        self.assertEqual(statuses.get('Job: gen'), 'success')
+        self.assertEqual(statuses.get('Job: gen/deploy-aws-eu-live'), 'failure')
+        self.assertEqual(statuses.get('Job: gen/deploy-az-xm8-live'), 'success')
 
     @mock.patch('review.get_github_app')
     @mock.patch('review.execute_sql')

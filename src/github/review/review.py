@@ -1,6 +1,7 @@
 import json
 import select
 import os
+import re
 import eventlet
 eventlet.monkey_patch()
 from eventlet.hubs import trampoline
@@ -187,7 +188,8 @@ def handle_job_update(conn, event):
                                                                    build_restartCounter,
                                                                    urllib.parse.quote_plus(job_name).replace('+', '%20'))
 
-    job_name = job_name.split(".")[0]
+    # Strip retry suffixes from each path segment, preserving child job names.
+    job_name = re.sub(r'\.[0-9]+(?=/|$)', '', job_name)
     payload = {
         "state": state,
         "target_url": target_url,
