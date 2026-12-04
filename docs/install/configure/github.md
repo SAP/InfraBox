@@ -81,3 +81,40 @@ These settings do not affect checkout authentication.
 
 To repair a missing or revoked deploy key, use the
 [SSH key recovery script](../../../scripts/infrabox-ssh-key-recovery/README.md).
+
+## GitHub App status reporting
+
+To report commit statuses independently of project owners' OAuth tokens, register
+and install a GitHub App with **Commit statuses: Read and write** permission.
+Grant the installation access to each repository whose jobs should report status.
+This integration handles status reporting only; existing OAuth login, webhooks,
+and SSH checkout configuration remain in use.
+
+Store the App ID, installation ID, and PEM private key as `app_id`,
+`installation_id`, and `private_key` in Vault. Configure the existing Vault
+ClusterSecretStore and enable the following Helm values:
+
+```yaml
+github:
+    app:
+        enabled: true
+        secret_name: infrabox-github-app
+        external_secret:
+            enabled: true
+            store_name: vault-backend
+            remote_key: system-access/infrabox/infrabox-status-app
+```
+
+The chart creates an ExternalSecret in the system namespace and mounts its
+target Secret read-only into `github-review`. App credentials are not passed
+to job containers. The App client signs short-lived JWTs, caches installation
+tokens until one minute before expiry, and reloads credentials from the mounted
+files when they change. An HTTP 401 triggers one token refresh and retry.
+App authentication failures never fall back to an Owner token.
+
+For an independently managed Kubernetes Secret, leave `external_secret.enabled`
+false and provide the same three keys in `secret_name`. App support defaults to
+disabled for existing installations. Publish a `github-review` image containing
+this code before expecting the configuration to enable App authentication;
+`build_3322` does not contain it. The GitHub App's Client ID is not required for
+this installation-token flow and must not replace the existing OAuth client ID.

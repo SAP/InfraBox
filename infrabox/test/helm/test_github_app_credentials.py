@@ -1,0 +1,70 @@
+from pathlib import Path
+import subprocess
+import unittest
+
+import yaml
+
+CHART = Path(__file__).resolve().parents[3] / 'deploy' / 'infrabox'
+
+
+class GitHubAppCredentialsTest(unittest.TestCase):
+    def render(self, enabled=True, external=True, remote_key='system-access/infrabox/app'):
+        values = {'host': 'infrabox.example.test',
+                  'ha': {'enabled': True, 'global_host': 'infrabox.example.test'},
+                  'admin': {'email': 'test@example.test', 'password': 'test-only',
+                            'private_key': 'dGVzdA==', 'public_key': 'dGVzdA=='},
+                  'github': {'enabled': True, 'client_id': 'test', 'client_secret': 'test',
+                      'webhook_secret': 'test', 'app': {'enabled': enabled,
+                      'external_secret': {'enabled': external, 'remote_key': remote_key}}}}
+        result = subprocess.run(['helm', 'template', 'test', str(CHART), '-f', '-'],
+                                input=yaml.safe_dump(values), text=True, capture_output=True)
+        return result
+
+    def test_vault_fields_are_mounted_only_in_status_reporter(self):
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        secret = next(d for d in docs if d['kind'] == 'ExternalSecret'
+                      and d['metadata']['name'] == 'infrabox-github-app')
+        self.assertEqual(secret['metadata']['namespace'], 'infrabox-system')
+        namespace = next(d for d in docs if d['kind'] == 'Namespace' and d['metadata']['name'] == 'infrabox-system')
+        self.assertLess(int(namespace['metadata']['annotations']['argocd.argoproj.io/sync-wave']),
+                        int(secret['metadata']['annotations']['argocd.argoproj.io/sync-wave']))
+        self.assertEqual(secret['spec']['secretStoreRef'], {'name': 'vault-backend', 'kind': 'ClusterSecretStore'})
+        self.assertEqual(secret['spec']['target']['name'], 'infrabox-github-app')
+        self.assertEqual(secret['spec']['data'], [
+            {'secretKey': name, 'remoteRef': {'key': 'system-access/infrabox/app', 'property': name}}
+            for name in ('app_id', 'installation_id', 'private_key')])
+        deployment = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'infrabox-github')
+        pod = deployment['spec']['template']['spec']
+        volume = next(v for v in pod['volumes'] if v['name'] == 'github-app-credentials')
+        self.assertEqual(volume['secret']['secretName'], 'infrabox-github-app')
+        for container in pod['containers']:
+            mounts = [v for v in container.get('volumeMounts', []) if v['name'] == 'github-app-credentials']
+            self.assertEqual(len(mounts), 1 if container['name'] == 'github-review' else 0)
+            if mounts:
+                self.assertEqual(mounts[0]['mountPath'], '/var/run/secrets/infrabox.net/github-app')
+                self.assertTrue(mounts[0]['readOnly'])
+        self.assertFalse(any(d['kind'] == 'Secret' and d['metadata']['name'] == 'infrabox-github-app' for d in docs))
+
+    def test_disabled_app_has_no_credentials_or_mount(self):
+        result = self.render(enabled=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('github-app-credentials', result.stdout)
+        self.assertNotIn('infrabox-github-app', result.stdout)
+
+    def test_existing_secret_mode_needs_no_vault_path(self):
+        result = self.render(external=False, remote_key='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue('secretName: "infrabox-github-app"' in result.stdout)
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        self.assertFalse(any(d['kind'] == 'ExternalSecret' for d in docs))
+
+    def test_external_mode_rejects_missing_path(self):
+        result = self.render(remote_key='')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('github.app.external_secret.remote_key is required', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -16,8 +16,23 @@ from pyinfraboxutils import get_logger, get_env, get_root_url
 from pyinfraboxutils.db import connect_db
 from pyinfraboxutils.leader import elect_leader, is_leader, is_active
 from pyinfraboxutils import dbpool
+from github_app import GitHubApp
 
 logger = get_logger("github")
+_github_app = None
+
+
+def get_github_app():
+    global _github_app
+    if os.environ.get('INFRABOX_GITHUB_APP_ENABLED') != 'true':
+        return None
+    if _github_app is None:
+        _github_app = GitHubApp(
+            get_env('INFRABOX_GITHUB_API_URL'),
+            os.environ.get('INFRABOX_GITHUB_APP_CREDENTIALS_PATH',
+                           '/var/run/secrets/infrabox.net/github-app'),
+            verify=os.environ.get('INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES') != 'true')
+    return _github_app
 
 def execute_sql(conn, stmt, params): # pragma: no cover
     c = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
@@ -134,19 +149,20 @@ def handle_job_update(conn, event):
     logger.info("Handle job %s", job_id)
     logger.info("Setting jobs %s state to %s", job_id, state)
 
-    token = execute_sql(conn, '''
-        SELECT github_api_token FROM "user" u
-        INNER JOIN collaborator co
-            ON co.role = 'Owner'
-            AND co.project_id = %s
-            AND co.user_id = u.id
-    ''', [project_id])
-
-    if not token:
-        logger.warn("No API token, not updating status")
-        return False
-
-    github_api_token = token[0]['github_api_token']
+    app = get_github_app()
+    github_api_token = None
+    if app is None:
+        token = execute_sql(conn, '''
+            SELECT github_api_token FROM "user" u
+            INNER JOIN collaborator co
+                ON co.role = 'Owner'
+                AND co.project_id = %s
+                AND co.user_id = u.id
+        ''', [project_id])
+        if not token or not token[0]['github_api_token']:
+            logger.warning("No API token, not updating status")
+            return False
+        github_api_token = token[0]['github_api_token']
 
     github_status_url = execute_sql(conn, '''
         SELECT github_status_url
@@ -179,21 +195,20 @@ def handle_job_update(conn, event):
         "context": "Job: %s" % job_name
     }
 
-    headers = {
-        "Authorization": "token " + github_api_token,
-        "User-Agent": "InfraBox"
-    }
-
     # TODO(ib-steffen): support ca bundles
     try:
-        r = requests.post(github_status_url,
-                          data=json.dumps(payload),
-                          headers=headers,
-                          timeout=10,
-                          verify=False)
+        if app is not None:
+            r = app.post_status(github_status_url, payload)
+        else:
+            r = requests.post(github_status_url,
+                              data=json.dumps(payload),
+                              headers={'Authorization': 'token ' + github_api_token,
+                                       'User-Agent': 'InfraBox'},
+                              timeout=10,
+                              verify=False)
         if r.status_code != 201:
-            logger.warn("[job: %s] Failed to update github status: %s", job_id, r.text)
-            logger.warn(github_status_url)
+            logger.warning("[job: %s] Failed to update github status: HTTP %s", job_id, r.status_code)
+            return False
         else:
             logger.info("[job: %s] Successfully updated github status", job_id)
     except Exception as e:
