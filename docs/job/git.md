@@ -8,7 +8,7 @@ An example git job definition:
     "jobs": [{
         "type": "git",
         "name": "some-external-jobs",
-        "clone_url": "https://github.com/SAP/infrabox-examples.git",
+        "clone_url": "git@github.com:SAP/infrabox-examples.git",
         "commit": "master",
         "depends_on": [ ... ],
         "environment": { ... },
@@ -27,3 +27,7 @@ An example git job definition:
 |depends_on|false|[Dependency Configuration](/docs/job/dependencies.md)|[]|Jobs may have dependencies. You can list all jobs which should finish before the current job may be executed.|
 |environment|false|[Environment Variables](/docs/job/env_vars.md)|{}|Can be used to set environment variables for the job.|
 |infrabox_file|false|string|infrabox.json|Path to an `infrabox.json` file in the repo to be used as sub-workflow|
+
+GitHub repositories use the project SSH key, including nested git jobs and
+submodules. Ensure the key has access to each required repository. HTTP(S) URLs
+on the configured GitHub host are converted to SSH.

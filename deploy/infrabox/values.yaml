@@ -278,10 +278,6 @@ github:
     host: github.com
 
     token_access: false
-    # Additional HTTPS repository URLs allowed to use the owner's token for checkout.
-    # The project's own repository is always allowed; private submodules/git jobs
-    # in other repositories must be explicitly listed here by an administrator.
-    token_repositories: []
 
 
 # General Account configuration
