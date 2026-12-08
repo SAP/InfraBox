@@ -8,7 +8,8 @@ CHART = Path(__file__).resolve().parents[3] / 'deploy' / 'infrabox'
 
 
 class GitHubAppCredentialsTest(unittest.TestCase):
-    def render(self, enabled=True, external=True, remote_key='system-access/infrabox/app'):
+    def render(self, enabled=True, external=True, remote_key='system-access/infrabox/app',
+               installation_id_property=None):
         values = {'host': 'infrabox.example.test',
                   'ha': {'enabled': True, 'global_host': 'infrabox.example.test'},
                   'admin': {'email': 'test@example.test', 'password': 'test-only',
@@ -16,6 +17,8 @@ class GitHubAppCredentialsTest(unittest.TestCase):
                   'github': {'enabled': True, 'client_id': 'test', 'client_secret': 'test',
                       'webhook_secret': 'test', 'app': {'enabled': enabled,
                       'external_secret': {'enabled': external, 'remote_key': remote_key}}}}
+        if installation_id_property is not None:
+            values['github']['app']['external_secret']['installation_id_property'] = installation_id_property
         result = subprocess.run(['helm', 'template', 'test', str(CHART), '-f', '-'],
                                 input=yaml.safe_dump(values), text=True, capture_output=True)
         return result
@@ -55,6 +58,16 @@ class GitHubAppCredentialsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('github-app-credentials', result.stdout)
         self.assertNotIn('infrabox-github-app', result.stdout)
+
+    def test_repository_discovery_needs_only_app_id_and_private_key(self):
+        result = self.render(installation_id_property='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        secret = next(d for d in docs if d['kind'] == 'ExternalSecret'
+                      and d['metadata']['name'] == 'infrabox-github-app')
+        self.assertEqual(secret['spec']['data'], [
+            {'secretKey': name, 'remoteRef': {'key': 'system-access/infrabox/app', 'property': name}}
+            for name in ('app_id', 'private_key')])
 
     def test_existing_secret_mode_needs_no_vault_path(self):
         result = self.render(external=False, remote_key='')

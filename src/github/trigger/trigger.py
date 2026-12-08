@@ -56,6 +56,7 @@ def validate_commits_url(url, path=None):
 
 def get_commits(url, token=None, github_app=None):
     path = validate_commits_url(url)
+    repository = '/'.join(path.split('/')[-5:-3])
     url = url.split('?', 1)[0] + '?per_page=100'
     result, visited = [], set()
     with requests.Session() as session:
@@ -69,7 +70,7 @@ def get_commits(url, token=None, github_app=None):
                 raise GitHubRequestError('Repeated GitHub PR commits page')
             visited.add(url)
             for attempt in range(2 if github_app else 1):
-                authorization = ('Bearer ' + github_app.get_token(force=attempt == 1)
+                authorization = ('Bearer ' + github_app.get_token(repository, force=attempt == 1)
                                  if github_app else 'token ' + token)
                 try:
                     response = session.get(
@@ -81,7 +82,7 @@ def get_commits(url, token=None, github_app=None):
                 except requests.RequestException as exc:
                     raise GitHubRequestError('GitHub PR commits request failed (%s)'
                                              % type(exc).__name__) from exc
-                if response.status_code != 401:
+                if response.status_code not in (401, 404):
                     break
             if response.status_code != 200:
                 raise GitHubRequestError('GitHub PR commits request HTTP %s' % response.status_code)

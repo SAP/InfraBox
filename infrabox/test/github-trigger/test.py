@@ -44,6 +44,8 @@ class GetCommitsTest(unittest.TestCase):
         next_url = COMMITS_URL + '?page=2&per_page=100'
         self.http.get.side_effect = [self.response(next_url=next_url), self.response(data=[])]
         self.assertEqual(trigger.get_commits(COMMITS_URL, github_app=self.app), [COMMIT])
+        self.assertEqual(self.app.get_token.call_args_list,
+                         [mock.call('bdh/rms', force=False), mock.call('bdh/rms', force=False)])
         calls = self.http.get.call_args_list
         self.assertEqual([call.args[0] for call in calls], [COMMITS_URL + '?per_page=100', next_url])
         for call in calls:
@@ -52,18 +54,26 @@ class GetCommitsTest(unittest.TestCase):
             self.assertTrue(call.kwargs['verify'])
             self.assertFalse(call.kwargs['allow_redirects'])
 
-    def test_401_refreshes_once(self):
-        for final_status in (200, 401):
-            with self.subTest(final_status=final_status):
+    def test_401_or_404_refreshes_once(self):
+        for initial_status, final_status in ((401, 200), (401, 401), (404, 200), (404, 404)):
+            with self.subTest(initial_status=initial_status, final_status=final_status):
                 self.app.get_token.reset_mock()
-                self.http.get.side_effect = [self.response(401), self.response(final_status)]
+                self.http.get.side_effect = [self.response(initial_status), self.response(final_status)]
                 if final_status == 200:
                     self.assertEqual(trigger.get_commits(COMMITS_URL, github_app=self.app), [COMMIT])
                 else:
-                    with self.assertRaisesRegex(trigger.GitHubRequestError, 'HTTP 401'):
+                    with self.assertRaisesRegex(trigger.GitHubRequestError, 'HTTP %s' % final_status):
                         trigger.get_commits(COMMITS_URL, github_app=self.app)
                 self.assertEqual(self.app.get_token.call_args_list,
-                                 [mock.call(force=False), mock.call(force=True)])
+                                 [mock.call('bdh/rms', force=False), mock.call('bdh/rms', force=True)])
+
+    def test_target_repository_is_used_for_each_organization(self):
+        self.http.get.return_value = self.response()
+        for repository in ('bdh/rms', 'velocity/vsystem', 'new-org/future-repo'):
+            with self.subTest(repository=repository):
+                url = COMMITS_URL.replace('bdh/rms', repository)
+                trigger.get_commits(url, github_app=self.app)
+                self.app.get_token.assert_called_with(repository, force=False)
 
     def test_legacy_token(self):
         self.http.get.return_value = self.response()
