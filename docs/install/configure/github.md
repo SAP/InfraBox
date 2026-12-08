@@ -91,15 +91,18 @@ OAuth tokens, register and install a GitHub App with these repository permission
 - **Commit statuses: Read and write** to report job results.
 - **Metadata: Read-only** (automatically included by GitHub).
 
-Grant the installation access to every repository using this integration. For an
-existing App, approve the updated permissions on its installation before deploying
-the trigger change. Labels and draft state come from the existing PR webhook, so
+Install the App in each organization (or personal account) and grant each
+installation access to the repositories using this integration. For an existing
+App, an administrator must approve the updated permissions on **each installation**
+before deploying the trigger change. New organizations and repositories need no
+code changes or installation ID mapping. Labels and draft state come from the existing PR webhook, so
 Issues permission is not required. Checkout still uses SSH, so this integration
 does not require Contents, Checks, or Administration permission. Existing OAuth
 login and repository webhooks remain in use.
 
-Store the App ID, installation ID, and PEM private key as `app_id`,
-`installation_id`, and `private_key` in Vault. Configure the existing Vault
+Store the App ID and PEM private key as `app_id` and `private_key` in Vault.
+The client discovers the installation with `GET /repos/{owner}/{repo}/installation`
+using an App JWT; a mounted `installation_id` is ignored. Configure the existing Vault
 ClusterSecretStore and enable the following Helm values:
 
 ```yaml
@@ -111,19 +114,28 @@ github:
             enabled: true
             store_name: vault-backend
             remote_key: system-access/infrabox/infrabox-status-app
+            installation_id_property: ""
 ```
 
 The chart creates an ExternalSecret in the system namespace and mounts its
-target Secret read-only into `github-trigger` and `github-review`. App credentials are not passed
-to job containers. The App client signs short-lived JWTs, caches installation
-tokens until one minute before expiry, and reloads credentials from the mounted
-files when they change. An HTTP 401 triggers one token refresh and retry.
+target Secret read-only into `github-trigger` and `github-review`. App credentials
+are not passed to job containers. The App client signs short-lived JWTs and caches
+repository-to-installation lookups for five minutes. Tokens are cached separately
+by installation until one minute before expiry, so repositories in the same
+installation share a token and different installations use separate tokens.
+Changes to the mounted App ID or private key clear both caches. An HTTP 401 or 404
+from the PR commits or status API triggers one installation lookup and token
+refresh before retrying, allowing recovery after repository transfers or App reinstallation.
 App authentication failures never fall back to an Owner token.
 
 For an independently managed Kubernetes Secret, leave `external_secret.enabled`
-false and provide the same three keys in `secret_name`. App support defaults to
+false and provide the same two keys in `secret_name`. App support defaults to
 disabled for existing installations. Publish both `github-trigger` and
 `github-review` images containing this code before enabling the configuration.
+When upgrading from fixed-installation images, retain the existing `installation_id`
+field until both services run the new images. The chart keeps syncing this legacy
+field by default for upgrade compatibility; set `installation_id_property: ""`
+after the image rollout (or for a new installation) to stop syncing it.
 The GitHub App's Client ID is not required for
 this installation-token flow and must not replace the existing OAuth client ID.
 

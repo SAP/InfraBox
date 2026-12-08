@@ -290,6 +290,8 @@ github:
             store_kind: ClusterSecretStore
             remote_key:
             app_id_property: app_id
+            # Deprecated: retained for older images. Set to "" once both GitHub
+            # services discover installations by repository, or on a new install.
             installation_id_property: installation_id
             private_key_property: private_key
 
