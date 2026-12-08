@@ -8,7 +8,7 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from github_app import GitHubApp, GitHubAppError
+from pyinfraboxutils.github_app import GitHubApp, GitHubAppError
 
 API = 'https://github.example.com/api/v3'
 STATUS = API + '/repos/team/repo/statuses/' + 'a' * 40
@@ -29,7 +29,7 @@ class GitHubAppTest(unittest.TestCase):
         for name, value in {'app_id': '123', 'installation_id': '456', 'private_key': self.pem}.items():
             (self.directory / name).write_text(value)
         self.now = datetime(2026, 12, 4, tzinfo=timezone.utc).timestamp()
-        clock = patch('github_app.time.time', return_value=self.now)
+        clock = patch('pyinfraboxutils.github_app.time.time', return_value=self.now)
         self.clock = clock.start()
         self.addCleanup(clock.stop)
         self.http = Mock()

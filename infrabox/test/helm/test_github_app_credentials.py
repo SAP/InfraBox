@@ -20,7 +20,7 @@ class GitHubAppCredentialsTest(unittest.TestCase):
                                 input=yaml.safe_dump(values), text=True, capture_output=True)
         return result
 
-    def test_vault_fields_are_mounted_only_in_status_reporter(self):
+    def test_vault_fields_are_mounted_only_in_github_services(self):
         result = self.render()
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = [d for d in yaml.safe_load_all(result.stdout) if d]
@@ -41,10 +41,13 @@ class GitHubAppCredentialsTest(unittest.TestCase):
         self.assertEqual(volume['secret']['secretName'], 'infrabox-github-app')
         for container in pod['containers']:
             mounts = [v for v in container.get('volumeMounts', []) if v['name'] == 'github-app-credentials']
-            self.assertEqual(len(mounts), 1 if container['name'] == 'github-review' else 0)
+            self.assertEqual(len(mounts), 1 if container['name'] in ('github-trigger', 'github-review') else 0)
             if mounts:
                 self.assertEqual(mounts[0]['mountPath'], '/var/run/secrets/infrabox.net/github-app')
                 self.assertTrue(mounts[0]['readOnly'])
+                env = {entry['name']: entry.get('value') for entry in container['env']}
+                self.assertEqual(env['INFRABOX_GITHUB_APP_ENABLED'], 'true')
+                self.assertEqual(env['INFRABOX_GITHUB_APP_CREDENTIALS_PATH'], mounts[0]['mountPath'])
         self.assertFalse(any(d['kind'] == 'Secret' and d['metadata']['name'] == 'infrabox-github-app' for d in docs))
 
     def test_disabled_app_has_no_credentials_or_mount(self):

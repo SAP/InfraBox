@@ -279,7 +279,7 @@ github:
 
     token_access: false
 
-    # GitHub App authentication for commit status reporting only.
+    # GitHub App authentication for PR triggers and commit status reporting.
     app:
         enabled: false
         secret_name: infrabox-github-app

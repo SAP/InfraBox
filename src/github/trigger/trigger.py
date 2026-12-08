@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import re
 from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 
 import eventlet
 from eventlet import wsgi
@@ -17,6 +18,7 @@ from pyinfraboxutils.ibflask import app
 
 from pyinfraboxutils import get_env, get_logger
 from pyinfraboxutils.db import connect_db
+from pyinfraboxutils.github_app import GitHubAppError, get_github_app
 
 app.config['MAX_CONTENT_LENGHT'] = 10 * 1024 * 1024
 app.config['OPA_ENABLED'] = False
@@ -29,52 +31,77 @@ def res(status, message):
 def remove_ref(ref):
     return "/".join(ref.split("/")[2:])
 
-def get_next_page(r):
-    link = r.headers.get('Link', None)
-
-    if not link:
-        return None
-
-    n1 = link.find('rel=\"next\"')
-
-    if n1 < 0:
-        return None
-
-    n2 = link.rfind('<', 0, n1)
-
-    if n2 < 0:
-        return None
-
-    n2 += 1
-    n3 = link.find('>;', n2)
-    return link[n2:n3]
+class GitHubRequestError(Exception):
+    pass
 
 
-def get_commits(url, token):
-    headers = {
-        "Authorization": "token " + token,
-        "User-Agent": "InfraBox"
-    }
+def validate_commits_url(url, path=None):
+    # Webhook URLs and pagination must stay on the configured API/PR endpoint.
+    base, target = urlsplit(get_env('INFRABOX_GITHUB_API_URL')), urlsplit(url)
+    prefix = base.path.rstrip('/') + '/repos/'
+    query = parse_qs(target.query, keep_blank_values=True)
+    if (base.scheme != 'https' or target.scheme != base.scheme
+            or target.netloc != base.netloc or target.username or target.password
+            or target.fragment or not target.path.startswith(prefix)
+            or not re.fullmatch(r'[\w-][\w.-]*/[\w.-]+/pulls/[1-9][0-9]*/commits',
+                                target.path[len(prefix):])
+            or any(part in ('.', '..') for part in target.path.split('/'))
+            or (path is not None and target.path != path)
+            or any(key not in ('page', 'per_page') or len(values) != 1
+                   or not re.fullmatch(r'[1-9][0-9]*', values[0])
+                   for key, values in query.items())):
+        raise GitHubRequestError('Refusing untrusted GitHub PR commits URL')
+    return target.path
 
-    s = requests.Session()
 
-    retries = Retry(total=5,
-                    backoff_factor=0.1,
-                    status_forcelist=[500, 502, 503, 504])
-
-    s.mount('http://', HTTPAdapter(max_retries=retries))
-
-    # TODO(ib-steffen): allow custom ca bundles
-    r = requests.get(url + '?per_page=100', headers=headers, verify=False)
-    result = []
-    result.extend(r.json())
-
-    p = get_next_page(r)
-    while p:
-        r = requests.get(p, headers=headers, verify=False)
-        p = get_next_page(r)
-        result.extend(r.json())
-
+def get_commits(url, token=None, github_app=None):
+    path = validate_commits_url(url)
+    url = url.split('?', 1)[0] + '?per_page=100'
+    result, visited = [], set()
+    with requests.Session() as session:
+        retries = Retry(total=5, backoff_factor=0.1,
+                        status_forcelist=[500, 502, 503, 504],
+                        respect_retry_after_header=False, raise_on_status=False)
+        session.mount('https://', HTTPAdapter(max_retries=retries))
+        while url:
+            validate_commits_url(url, path)
+            if url in visited:
+                raise GitHubRequestError('Repeated GitHub PR commits page')
+            visited.add(url)
+            for attempt in range(2 if github_app else 1):
+                authorization = ('Bearer ' + github_app.get_token(force=attempt == 1)
+                                 if github_app else 'token ' + token)
+                try:
+                    response = session.get(
+                        url, headers={'Authorization': authorization,
+                                      'Accept': 'application/vnd.github+json',
+                                      'User-Agent': 'InfraBox'},
+                        timeout=10, allow_redirects=False,
+                        verify=github_app.verify if github_app else False)
+                except requests.RequestException as exc:
+                    raise GitHubRequestError('GitHub PR commits request failed (%s)'
+                                             % type(exc).__name__) from exc
+                if response.status_code != 401:
+                    break
+            if response.status_code != 200:
+                raise GitHubRequestError('GitHub PR commits request HTTP %s' % response.status_code)
+            try:
+                commits = response.json()
+                if not isinstance(commits, list):
+                    raise ValueError('Expected a commit list')
+                for commit in commits:
+                    if (not isinstance(commit, dict) or not isinstance(commit.get('sha'), str)
+                            or not isinstance(commit.get('commit'), dict)
+                            or not isinstance(commit['commit'].get('committer'), dict)
+                            or not all(key in commit['commit']['committer'] for key in ('name', 'email'))
+                            or 'message' not in commit['commit'] or 'html_url' not in commit
+                            or not isinstance(commit['commit'].get('author') or {}, dict)
+                            or not isinstance(commit.get('committer') or {}, dict)):
+                        raise ValueError('Invalid commit entry')
+            except (TypeError, ValueError) as exc:
+                raise GitHubRequestError('Invalid GitHub PR commits response') from exc
+            result.extend(commits)
+            url = response.links.get('next', {}).get('url')
     return result
 
 
@@ -317,25 +344,31 @@ class Trigger(object):
         if not result[0]:
             return res(200, 'build_on_push not set')
 
-        token = self.get_owner_token(event['repository']['id'])
-
-        if not token:
-            return res(200, 'no token')
-
+        github_app = get_github_app()
+        token = None
+        if github_app is None:
+            token = self.get_owner_token(event['repository']['id'])
+            if not token:
+                return res(200, 'no token')
 
         for _ in range(0, 3):
-            commits = get_commits(event['pull_request']['commits_url'], token)
+            try:
+                commits = get_commits(event['pull_request']['commits_url'], token, github_app)
+            except (GitHubAppError, GitHubRequestError) as exc:
+                logger.error('Could not load PR commits for %s PR #%s: %s',
+                             event['repository']['full_name'],
+                             event['pull_request']['number'], exc)
+                return res(502, 'Could not load GitHub PR commits')
             hc = None
             for commit in commits:
                 if commit['sha'] == event['pull_request']['head']['sha']:
                     hc = commit
                     break
 
-            if not hc:
-                # We might receive the pr event before the push event.
-                # this may lead to a situation that we cannot yet
-                # find the actual commit. Wait some time and retry.
-                eventlet.sleep(1)
+            if hc:
+                break
+            # GitHub may not expose the new head yet. Wait and retry.
+            eventlet.sleep(1)
 
         if not hc:
             logger.error('Head commit not found: %s', event['pull_request']['head']['sha'])
@@ -363,7 +396,7 @@ class Trigger(object):
 
         committer_login = None
         if hc.get('committer', None):
-            committer_login = hc['committer']['login']
+            committer_login = hc['committer'].get('login')
 
         branch = event['pull_request']['head']['ref']
 

@@ -1,4 +1,4 @@
-"""Installation authentication for GitHub commit status reporting."""
+"""Installation authentication for GitHub triggers and commit statuses."""
 import os
 import re
 import threading
@@ -99,3 +99,20 @@ class GitHubApp:
             if response.status_code != 401:
                 return response
         return response
+
+
+_github_app = None
+
+
+def get_github_app():
+    global _github_app
+    if os.environ.get('INFRABOX_GITHUB_APP_ENABLED') != 'true':
+        return None
+    if _github_app is None:
+        _github_app = GitHubApp(
+            os.environ['INFRABOX_GITHUB_API_URL'],
+            os.environ.get('INFRABOX_GITHUB_APP_CREDENTIALS_PATH',
+                           '/var/run/secrets/infrabox.net/github-app'),
+            verify=os.environ.get('INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES') != 'true')
+    return _github_app
+
