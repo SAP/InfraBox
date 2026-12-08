@@ -82,13 +82,21 @@ These settings do not affect checkout authentication.
 To repair a missing or revoked deploy key, use the
 [SSH key recovery script](../../../scripts/infrabox-ssh-key-recovery/README.md).
 
-## GitHub App status reporting
+## GitHub App PR triggers and status reporting
 
-To report commit statuses independently of project owners' OAuth tokens, register
-and install a GitHub App with **Commit statuses: Read and write** permission.
-Grant the installation access to each repository whose jobs should report status.
-This integration handles status reporting only; existing OAuth login, webhooks,
-and SSH checkout configuration remain in use.
+To load PR commits and report commit statuses independently of project owners'
+OAuth tokens, register and install a GitHub App with these repository permissions:
+
+- **Pull requests: Read-only** to list PR commits.
+- **Commit statuses: Read and write** to report job results.
+- **Metadata: Read-only** (automatically included by GitHub).
+
+Grant the installation access to every repository using this integration. For an
+existing App, approve the updated permissions on its installation before deploying
+the trigger change. Labels and draft state come from the existing PR webhook, so
+Issues permission is not required. Checkout still uses SSH, so this integration
+does not require Contents, Checks, or Administration permission. Existing OAuth
+login and repository webhooks remain in use.
 
 Store the App ID, installation ID, and PEM private key as `app_id`,
 `installation_id`, and `private_key` in Vault. Configure the existing Vault
@@ -106,7 +114,7 @@ github:
 ```
 
 The chart creates an ExternalSecret in the system namespace and mounts its
-target Secret read-only into `github-review`. App credentials are not passed
+target Secret read-only into `github-trigger` and `github-review`. App credentials are not passed
 to job containers. The App client signs short-lived JWTs, caches installation
 tokens until one minute before expiry, and reloads credentials from the mounted
 files when they change. An HTTP 401 triggers one token refresh and retry.
@@ -114,7 +122,12 @@ App authentication failures never fall back to an Owner token.
 
 For an independently managed Kubernetes Secret, leave `external_secret.enabled`
 false and provide the same three keys in `secret_name`. App support defaults to
-disabled for existing installations. Publish a `github-review` image containing
-this code before expecting the configuration to enable App authentication;
-`build_3322` does not contain it. The GitHub App's Client ID is not required for
+disabled for existing installations. Publish both `github-trigger` and
+`github-review` images containing this code before enabling the configuration.
+The GitHub App's Client ID is not required for
 this installation-token flow and must not replace the existing OAuth client ID.
+
+If the PR commits API fails, the webhook returns HTTP 502 before storing PR
+metadata. After fixing access, redeliver the failed PR webhook or send a new PR
+event. Updating PR metadata cannot change the environment of a generator that
+has already started; that build needs to be retriggered.

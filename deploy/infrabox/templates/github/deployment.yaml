@@ -29,6 +29,16 @@ spec:
                 {{ include "env_general" . | indent 16 }}
                 {{ include "env_github_secrets" . | indent 16 }}
                 {{ include "env_ha" . | indent 16 }}
+                {{- if .Values.github.app.enabled }}
+                - name: INFRABOX_GITHUB_APP_ENABLED
+                  value: "true"
+                - name: INFRABOX_GITHUB_APP_CREDENTIALS_PATH
+                  value: /var/run/secrets/infrabox.net/github-app
+                volumeMounts:
+                - name: github-app-credentials
+                  mountPath: /var/run/secrets/infrabox.net/github-app
+                  readOnly: true
+                {{- end }}
                 resources:
                     requests:
                         memory: "256Mi"

@@ -17,24 +17,9 @@ from pyinfraboxutils import get_logger, get_env, get_root_url
 from pyinfraboxutils.db import connect_db
 from pyinfraboxutils.leader import elect_leader, is_leader, is_active
 from pyinfraboxutils import dbpool
-from github_app import GitHubApp
+from pyinfraboxutils.github_app import get_github_app
 
 logger = get_logger("github")
-_github_app = None
-
-
-def get_github_app():
-    global _github_app
-    if os.environ.get('INFRABOX_GITHUB_APP_ENABLED') != 'true':
-        return None
-    if _github_app is None:
-        _github_app = GitHubApp(
-            get_env('INFRABOX_GITHUB_API_URL'),
-            os.environ.get('INFRABOX_GITHUB_APP_CREDENTIALS_PATH',
-                           '/var/run/secrets/infrabox.net/github-app'),
-            verify=os.environ.get('INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES') != 'true')
-    return _github_app
-
 def execute_sql(conn, stmt, params): # pragma: no cover
     c = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
     c.execute(stmt, params)
