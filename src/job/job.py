@@ -24,6 +24,7 @@ from infrabox_job.stats import StatsCollector
 from infrabox_job.process import ApiConsole, Failure, Error
 from infrabox_job.job import Job
 from infrabox_job.git_ssh import github_ssh_url, git_environment, configure_submodule_urls
+from infrabox_job.github_credentials import github_app_git_config
 from infrabox_job import find_infrabox_file
 
 from pyinfraboxutils.testresult import Parser as TestresultParser
@@ -302,18 +303,8 @@ class RunJob(Job):
             return
         contents_tokens = self.repository.get('github_contents_tokens')
         if contents_tokens:
-            # GIT_CONFIG_PARAMETERS also works with Git older than 2.31. Git
-            # and go mod inherit it inside the job container. Repository URL
-            # rewrites take precedence over legacy host-wide GITHUB_BASE_URL.
-            parameters = [self.environment.get('GIT_CONFIG_PARAMETERS', '')]
-            for repository, token in sorted(contents_tokens.items()):
-                source = 'https://%s/%s' % (self.github_host, repository)
-                target = 'https://x-access-token:%s@%s/%s' % (token, self.github_host, repository)
-                # Git requires every entry to be single-quoted, even when
-                # shlex.quote would consider the value shell-safe.
-                entry = 'url.%s.insteadOf=%s' % (target, source)
-                parameters.append("'" + entry.replace("'", "'\\''") + "'")
-            self.environment['GIT_CONFIG_PARAMETERS'] = ' '.join(parameters).strip()
+            self.environment['GIT_CONFIG_PARAMETERS'] = github_app_git_config(
+                self.github_host, contents_tokens, self.environment.get('GIT_CONFIG_PARAMETERS', ''))
             self.environment['GITHUB_BASE_URL'] = 'https://' + self.github_host
             self.console.collect('GitHub App dependency credentials configured', show=True)
             return
@@ -744,7 +735,10 @@ class RunJob(Job):
                 build['args'] += ['INFRABOX_BUILD_NUMBER=%s' % self.build['build_number']]
                 for arg in BUILD_ARGS:
                     if self.environment.get(arg, None):
-                        build['args'] += ['%s=%s' % (arg, self.environment[arg])]
+                        # Compose would interpolate the helper's shell variables
+                        # if its value were embedded in the generated file.
+                        build['args'] += [arg if arg == 'GIT_CONFIG_PARAMETERS'
+                                          else '%s=%s' % (arg, self.environment[arg])]
 
 
         with open(compose_file_new, "w+") as out:

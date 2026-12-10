@@ -3,6 +3,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -159,26 +160,43 @@ class CloneAuthTest(unittest.TestCase):
                     cwd=self.destination.parent, capture_output=True, text=True, check=True)
                 self.assertEqual(result.stdout.strip(), base_url + '/owner/dependency.git')
 
-    def test_cross_owner_git_routing_survives_vflow_host_rewrite(self):
-        tokens = {'velocity/passport': 'velocity-token', 'd040180/bus': 'personal-token'}
+    def app_git_environment(self, tokens):
         self.runner.repository['github_contents_tokens'] = tokens
         self.runner.environment = {'GIT_CONFIG_PARAMETERS': "'core.quotePath=false'"}
         with patch.dict(os.environ, {'INFRABOX_GITHUB_ENABLED': 'true'}):
             self.runner.config_github()
-        env = dict(os.environ, **self.runner.environment,
-                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        return dict(os.environ, **self.runner.environment,
+                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                    GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false')
+
+    def git_credential(self, env, url, action='fill', password=None):
+        data = 'url=' + url + '\n'
+        if password is not None:
+            data += 'username=x-access-token\npassword=' + password + '\n'
+        return subprocess.run(['git', 'credential', action], input=data + '\n', env=env,
+                              cwd=self.destination.parent, capture_output=True, text=True)
+
+    def test_cross_owner_git_routing_survives_vflow_host_rewrite(self):
+        tokens = {'velocity/passport': 'velocity-token', 'd040180/bus': 'personal-token'}
+        env = self.app_git_environment(tokens)
         base = self.runner.environment['GITHUB_BASE_URL']
         self.assertEqual(base, 'https://github.example.com')
-        for repo in ('velocity/passport', 'd040180/bus', 'unlisted/repo'):
-            for suffix in ('', '.git', '/submodule'):
-                url = base + '/' + repo + suffix
-                expected = url if repo not in tokens else (
-                    'https://x-access-token:%s@github.example.com/%s%s' % (tokens[repo], repo, suffix))
-                result = subprocess.run(
-                    ['git', '-c', 'url.%s.insteadOf=%s' % (base, base),
-                     'ls-remote', '--get-url', url], env=env,
-                    cwd=self.destination.parent, capture_output=True, text=True, check=True)
-                self.assertEqual(result.stdout.strip(), expected)
+        # vflow writes this host-wide rule before running go mod.
+        env['GIT_CONFIG_GLOBAL'] = str(self.destination.parent / 'gitconfig')
+        subprocess.run(['git', 'config', '--global', 'url.%s.insteadOf' % base, base],
+                       env=env, capture_output=True, text=True, check=True)
+        for repo in ('velocity/passport', 'd040180/bus', 'Velocity/Passport', 'D040180/BUS'):
+            for suffix in ('', '.git', '/', '/submodule', '.git/info/lfs'):
+                with self.subTest(repo=repo, suffix=suffix):
+                    url = base + '/' + repo + suffix
+                    resolved = subprocess.run(
+                        ['git', 'ls-remote', '--get-url', url], env=env,
+                        cwd=self.destination.parent, capture_output=True, text=True, check=True)
+                    self.assertEqual(resolved.stdout.strip(), url)
+                    result = self.git_credential(env, resolved.stdout.strip())
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('username=x-access-token\n', result.stdout)
+                    self.assertIn('password=' + tokens[repo.lower()] + '\n', result.stdout)
         result = subprocess.run(['git', 'config', 'core.quotePath'], env=env,
                                 capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout.strip(), 'false')
@@ -186,6 +204,63 @@ class CloneAuthTest(unittest.TestCase):
         for token in tokens.values():
             self.assertIn(token, self.runner.github_credential_masks())
             self.assertNotIn(token, repr(self.runner.console.collect.call_args_list))
+
+    def test_cross_owner_credentials_match_case_but_not_other_repositories_or_hosts(self):
+        env = self.app_git_environment({'velocity/passport': 'velocity-token',
+                                        'd040180/bus': 'personal-token'})
+        for url in ('https://GITHUB.EXAMPLE.COM/VeLoCiTy/pAsSpOrT.GIT',
+                    'https://github.example.com/D040180/bUs'):
+            with self.subTest(url=url):
+                result = self.git_credential(env, url)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = 'personal-token' if '/D040180/' in url else 'velocity-token'
+                self.assertIn('password=' + expected + '\n', result.stdout)
+        for url in ('https://github.example.com/d040180/bus-other.git',
+                    'https://github.example.com/d040180/bus.git-other',
+                    'https://github.example.com/d040180/bus2',
+                    'https://github.example.com/d040180-other/bus',
+                    'https://github.example.com/unlisted/repo',
+                    'https://other.example.com/d040180/bus.git',
+                    'https://github.example.com.evil.test/d040180/bus.git',
+                    'http://github.example.com/d040180/bus.git',
+                    'https://github.example.com:444/d040180/bus.git'):
+            with self.subTest(url=url):
+                result = self.git_credential(env, url)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('password=', result.stdout)
+
+    def test_cross_owner_helper_overrides_cached_credentials_without_storing_app_tokens(self):
+        env = self.app_git_environment({'velocity/passport': 'velocity-token',
+                                        'd040180/bus': 'personal-token'})
+        directory = self.destination.parent
+        config = directory / 'existing-gitconfig'
+        marker = directory / 'stored-credentials'
+        env['GIT_CONFIG_GLOBAL'] = str(config)
+        # A preinstalled helper must neither win over App auth nor persist App
+        # tokens after Git reports successful authentication (approve/store).
+        helper = ("!f() { case $1 in get) printf '%%s\\n' username=old password=old-token ;; "
+                  "store|erase) touch %s ;; esac; }; f" % shlex.quote(str(marker)))
+        for key, value in (('credential.helper', helper), ('credential.useHttpPath', 'false'),
+                           ('credential.https://github.example.com/d040180.helper', helper)):
+            subprocess.run(['git', 'config', '--file', str(config), key, value],
+                           capture_output=True, text=True, check=True)
+        for repo in ('D040180/BUS.git', 'd040180/bus.git'):
+            with self.subTest(repo=repo):
+                url = 'https://github.example.com/' + repo
+                result = self.git_credential(env, url)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('password=personal-token\n', result.stdout)
+                for action in ('approve', 'reject'):
+                    result = self.git_credential(env, url, action, 'personal-token')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(marker.exists())
+        other = 'https://other.example.com/repo.git'
+        result = self.git_credential(env, other)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('password=old-token\n', result.stdout)
+        result = self.git_credential(env, other, 'approve', 'old-token')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
 
     def test_scoped_bootstrap_preserves_bgu_and_explicit_job_credentials(self):
         policy = {'project-id': {'repository': 'velocity/vflow', 'jobs': ['g/validation/mod'],
@@ -306,6 +381,41 @@ class CloneAuthTest(unittest.TestCase):
         self.assertIn('GIT_CONFIG_PARAMETERS=' + self.runner.environment['GIT_CONFIG_PARAMETERS'], command)
         self.assertIn('https://x-access-token:********@github.example.com', logged)
         self.assertIn('GITHUB_OAUTH_TOKEN=********', logged)
+
+    def test_compose_reads_git_helper_from_environment_without_interpolating_its_shell_variables(self):
+        tokens = {'velocity/passport': 'velocity-token', 'd040180/bus': 'personal-token'}
+        self.app_git_environment(tokens)
+        parameters = self.runner.environment['GIT_CONFIG_PARAMETERS']
+        directory = self.destination.parent
+        self.runner.job = {'dockerfile': 'compose.yml', 'name': 'mod',
+                           'definition': {'infrabox_context': str(directory)}}
+        self.runner.project = {'id': 'project-id'}
+        self.runner.build = {'build_number': 1}
+        for suffix in ('cache', 'inputs', 'output', 'testresult', 'coverage',
+                       'markup', 'badge', 'archive', 'shared'):
+            setattr(self.runner, 'infrabox_' + suffix + '_dir', str(directory / suffix))
+        for method in ('_login_source_registries', '_logout_source_registries',
+                       'get_cached_image', 'cache_docker_image', 'post_stats'):
+            setattr(self.runner, method, Mock())
+        self.runner._get_build_context_current_job = Mock(return_value=str(directory))
+        compose = {'services': {'mod': {'build': {'context': '.'}}}}
+        with patch('job.create_from', return_value=compose), patch('job.StatsCollector'), patch(
+                'job.get_registry_name', return_value='registry.example.com'), patch.dict(
+                    os.environ, {'INFRABOX_LOCAL_CACHE_ENABLED': 'false'}):
+            self.runner.run_job_docker_compose(self.runner.console)
+        generated = Path(self.runner._compose_file_new).read_text()
+        arguments = json.loads(generated)['services']['mod']['build']['args']
+        self.assertIn('GIT_CONFIG_PARAMETERS', arguments)
+        self.assertFalse(any(arg.startswith('GIT_CONFIG_PARAMETERS=') for arg in arguments))
+        for token in tokens.values():
+            self.assertNotIn(token, generated)
+        call = self.runner.console.execute_mask.call_args
+        self.assertEqual(call.kwargs['env']['GIT_CONFIG_PARAMETERS'], parameters)
+        env = dict(call.kwargs['env'], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                   GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false')
+        result = self.git_credential(env, 'https://github.example.com/D040180/BUS.git')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('password=personal-token\n', result.stdout)
 
     def test_token_access_requires_explicit_true(self):
         for value in ('false', '', '0', 'yes', 'true'):

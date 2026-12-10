@@ -209,11 +209,15 @@ Permanent configuration or permission errors return HTTP 400 and stop the job.
 For dependencies under the project owner, the runner keeps providing
 `GITHUB_BASE_URL=https://x-access-token:<token>@<github-host>`. For cross-owner
 dependencies, it provides the plain HTTPS host in `GITHUB_BASE_URL` and passes
-repository URL rewrites through `GIT_CONFIG_PARAMETERS`. Git, including Git
-invoked by `go mod`, inherits these rewrites and uses the corresponding token.
-These repository prefixes take precedence over a host-wide rewrite. No global
-Git configuration is required for this mode. Tools that use HTTPS directly
-without Git do not interpret these settings.
+an inline credential helper through `GIT_CONFIG_PARAMETERS`. Git, including Git
+invoked by `go mod`, selects the token by the case-insensitive owner/repository
+name, with an exact repository boundary (`bus` does not match `bus-other`).
+The helper requires a POSIX shell and `tr`, serves only HTTPS requests to the
+configured host, and does not store tokens. In selected cross-owner jobs it
+replaces existing credential helpers for that host, so cached user credentials
+cannot override the App or save its tokens. Other hosts keep their helpers.
+No global Git configuration is required. Tools that use HTTPS directly without
+Git do not interpret these settings.
 
 The runner does not automatically export `GITHUB_OAUTH_TOKEN` in App mode.
 Explicit job environment variables and secrets are preserved; existing
