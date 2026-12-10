@@ -76,7 +76,8 @@ access to its own repository.
 
 `github.token_access` defaults to `false`. Setting it to `true` exports
 `GITHUB_OAUTH_TOKEN` for API calls in trusted, non-PR builds; PR builds never
-receive that export. `GITHUB_BASE_URL` contains only the plain HTTPS base URL.
+receive that export. `GITHUB_BASE_URL` contains only the plain HTTPS base URL
+unless the optional GitHub App job authentication below is configured.
 These settings do not affect checkout authentication.
 
 To repair a missing or revoked deploy key, use the
@@ -143,3 +144,66 @@ If the PR commits API fails, the webhook returns HTTP 502 before storing PR
 metadata. After fixing access, redeliver the failed PR webhook or send a new PR
 event. Updating PR metadata cannot change the environment of a generator that
 has already started; that build needs to be retriggered.
+
+## GitHub App authentication for job dependencies
+
+Jobs that use `GITHUB_BASE_URL` to authenticate HTTPS dependencies (for example,
+`go mod tidy` in vflow's `g/validation/mod`) can use a short-lived GitHub App token
+without a user token. This is separate from `github.token_access`, which can stay
+`false`. Source checkout continues to use the project's SSH key.
+
+Grant the App **Contents: Read-only** and approve the permission on the project's
+installation. That installation must cover the project repository and all listed
+dependencies. Enable job authentication and explicitly allow repositories for
+each InfraBox project UUID in operator-managed Helm values. All repositories in
+one policy must have the same owner. No repositories are implicitly included:
+
+```yaml
+github:
+    enabled: true
+    token_access: false
+    app:
+        enabled: true
+        job_auth:
+            enabled: true
+            projects:
+                # vflow project; use your instance's project UUID.
+                "4571429e-4162-47ee-9721-86b13df67d1a":
+                    repository: velocity/vflow
+                    repositories:
+                        - velocity/roger
+                    allow_pull_requests: false
+```
+
+`repository` must match the repository registered for that project. `repositories`
+must list 1 to 500 repositories whose contents jobs may read; include the project
+repository explicitly if jobs need HTTPS access to it too. This policy applies to
+all jobs in the project, including generated jobs. Set `allow_pull_requests: true`
+only when PR code may read these private repositories, including code from forks.
+By default PR jobs receive no App dependency token.
+
+Deploy the updated API and job runner images before enabling the feature. The
+chart then mounts the App credentials read-only into the API service as well as
+the GitHub services. The signing key never goes to runners or job containers.
+At job bootstrap, the API checks the stored project, repository and PR identity,
+then requests a fresh installation token restricted to the listed repositories
+and `contents: read`. It never shares the service token used for statuses.
+For configured projects it removes the owner's token from the bootstrap response,
+including PR builds; App failures fail bootstrap instead of falling back to it.
+
+The runner provides `GITHUB_BASE_URL=https://x-access-token:<token>@<github-host>`
+and does not export `GITHUB_OAUTH_TOKEN` in App mode. Existing scripts can keep:
+
+```bash
+set +x
+git config --global url."${GITHUB_BASE_URL}".insteadOf "https://github.wdf.sap.corp"
+set -x
+go mod tidy
+```
+
+GitHub installation tokens expire after about one hour from job bootstrap. This
+static URL is not refreshed while the job runs; fetch dependencies early or use
+a dependency proxy for longer-running workflows. The runner masks the token in
+its own configuration and build-command logs, but cannot mask arbitrary commands
+inside a container. Avoid printing the URL or retaining it in artifacts or image
+layers (including Docker build arguments and committed container environments).

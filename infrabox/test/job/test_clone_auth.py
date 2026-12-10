@@ -1,5 +1,6 @@
 import inspect
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -134,18 +135,64 @@ class CloneAuthTest(unittest.TestCase):
         self.assertEqual(self.runner.environment['GITHUB_OAUTH_TOKEN'], 'expired-token')
         self.assertFalse(self.commands)
 
+    def test_app_auth_works_without_user_token_and_preserves_git_rewrite(self):
+        self.runner.repository['github_contents_token'] = 'test-contents-token'
+        for legacy_access in (False, True):
+            with self.subTest(legacy_access=legacy_access):
+                self.runner.enable_token_access = legacy_access
+                self.runner.environment = {'GITHUB_OAUTH_TOKEN': 'expired-token'}
+                with patch.dict(os.environ, {'INFRABOX_GITHUB_ENABLED': 'true'}):
+                    self.runner.config_github()
+                base_url = self.runner.environment['GITHUB_BASE_URL']
+                self.assertEqual(base_url, 'https://x-access-token:test-contents-token@github.example.com')
+                self.assertNotIn('GITHUB_OAUTH_TOKEN', self.runner.environment)
+                self.assertNotIn('test-contents-token', repr(self.runner.console.collect.call_args_list))
+                # Resolve vflow's URL rewrite with real Git, without making a request.
+                result = subprocess.run(
+                    ['git', '-c', 'url.%s.insteadOf=https://github.example.com' % base_url,
+                     'ls-remote', '--get-url', 'https://github.example.com/owner/dependency.git'],
+                    cwd=self.destination.parent, capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.strip(), base_url + '/owner/dependency.git')
+
+    def test_docker_build_receives_app_url_but_logs_mask_it(self):
+        self.runner.repository['github_contents_token'] = 'test-contents-token'
+        self.runner.environment = {'GITHUB_BASE_URL':
+                                   'https://x-access-token:test-contents-token@github.example.com'}
+        self.runner.console = ApiConsole()
+        self.runner.console.collect = Mock()
+        self.runner.job = {'dockerfile': 'Dockerfile', 'id': 'job-id', 'definition': {}}
+        self.runner.build = {'build_number': 1}
+        for method in ('_login_source_registries', '_logout_source_registries', 'cache_docker_image'):
+            setattr(self.runner, method, Mock())
+        self.runner.get_cached_image = Mock(return_value=False)
+        self.runner._get_build_context_current_job = Mock(return_value=str(self.destination.parent))
+        with patch('infrabox_job.process.subprocess.Popen') as process, patch.dict(os.environ, {
+                'INFRABOX_JOB_RESOURCES_LIMITS_MEMORY': '1024'}):
+            process.return_value.returncode = 0
+            self.runner.build_docker_image('image', 'cache')
+        command = process.call_args[0][0]
+        self.assertIn('GITHUB_BASE_URL=' + self.runner.environment['GITHUB_BASE_URL'], command)
+        logged = repr(self.runner.console.collect.call_args_list)
+        self.assertNotIn('test-contents-token', logged)
+        self.assertIn('https://x-access-token:********@github.example.com', logged)
+
     def test_token_access_requires_explicit_true(self):
         for value in ('false', '', '0', 'yes', 'true'):
             with self.subTest(value=value), patch.dict(os.environ, {
                     'INFRABOX_GENERAL_SYSTEM_NAMESPACE': 'test', 'GITHUB_ENABLE_TOKEN_ACCESS': value}):
                 self.assertIs(Job().enable_token_access, value == 'true')
 
-    def test_generated_jobs_do_not_retain_legacy_owner_token(self):
-        repo = {'clone_url': HTTPS_URL, 'github_api_token': 'expired-token'}
-        jobs = self.runner.get_job_list({'jobs': [{'name': 'test', 'type': 'docker-image'}]},
+    def test_generated_jobs_do_not_retain_bootstrap_tokens(self):
+        repo = {'clone_url': HTTPS_URL, 'github_api_token': 'expired-token',
+                'github_contents_token': 'test-contents-token'}
+        jobs = self.runner.get_job_list({'jobs': [{'name': 'inherited', 'type': 'docker-image'},
+                                                {'name': 'explicit', 'type': 'docker-image', 'repo': dict(repo)}]},
                                         self.runner.console, repo)
-        self.assertNotIn('github_api_token', jobs[0]['repo'])
+        for job in jobs:
+            self.assertNotIn('github_api_token', job['repo'])
+            self.assertNotIn('github_contents_token', job['repo'])
         self.assertEqual(repo['github_api_token'], 'expired-token')
+        self.assertEqual(repo['github_contents_token'], 'test-contents-token')
 
     def test_uploaded_source_jobs_preserve_absent_repository(self):
         jobs = self.runner.get_job_list({'jobs': [{'name': 'test', 'type': 'docker-image'}]},

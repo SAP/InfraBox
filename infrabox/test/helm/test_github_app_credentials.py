@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 import unittest
 
@@ -9,16 +10,18 @@ CHART = Path(__file__).resolve().parents[3] / 'deploy' / 'infrabox'
 
 class GitHubAppCredentialsTest(unittest.TestCase):
     def render(self, enabled=True, external=True, remote_key='system-access/infrabox/app',
-               installation_id_property=None):
+               installation_id_property=None, job_auth=None, github_enabled=True):
         values = {'host': 'infrabox.example.test',
                   'ha': {'enabled': True, 'global_host': 'infrabox.example.test'},
                   'admin': {'email': 'test@example.test', 'password': 'test-only',
                             'private_key': 'dGVzdA==', 'public_key': 'dGVzdA=='},
-                  'github': {'enabled': True, 'client_id': 'test', 'client_secret': 'test',
+                  'github': {'enabled': github_enabled, 'client_id': 'test', 'client_secret': 'test',
                       'webhook_secret': 'test', 'app': {'enabled': enabled,
                       'external_secret': {'enabled': external, 'remote_key': remote_key}}}}
         if installation_id_property is not None:
             values['github']['app']['external_secret']['installation_id_property'] = installation_id_property
+        if job_auth is not None:
+            values['github']['app']['job_auth'] = job_auth
         result = subprocess.run(['helm', 'template', 'test', str(CHART), '-f', '-'],
                                 input=yaml.safe_dump(values), text=True, capture_output=True)
         return result
@@ -52,6 +55,42 @@ class GitHubAppCredentialsTest(unittest.TestCase):
                 self.assertEqual(env['INFRABOX_GITHUB_APP_ENABLED'], 'true')
                 self.assertEqual(env['INFRABOX_GITHUB_APP_CREDENTIALS_PATH'], mounts[0]['mountPath'])
         self.assertFalse(any(d['kind'] == 'Secret' and d['metadata']['name'] == 'infrabox-github-app' for d in docs))
+        api = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'infrabox-api')
+        self.assertNotIn('github-app-credentials', repr(api))
+        self.assertNotIn('INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS', repr(api))
+
+    def test_job_auth_mounts_key_only_in_api_and_github_services(self):
+        projects = {'project-id': {'repository': 'velocity/vflow', 'repositories': ['velocity/roger'],
+                                   'allow_pull_requests': False}}
+        result = self.render(job_auth={'enabled': True, 'projects': projects})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+        api = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'infrabox-api')
+        pod = api['spec']['template']['spec']
+        volume = next(v for v in pod['volumes'] if v['name'] == 'github-app-credentials')
+        self.assertEqual(volume['secret']['secretName'], 'infrabox-github-app')
+        mounts = []
+        for deployment in (d for d in docs if d['kind'] == 'Deployment'):
+            for container in deployment['spec']['template']['spec']['containers']:
+                for mount in container.get('volumeMounts') or []:
+                    if mount['name'] != 'github-app-credentials':
+                        continue
+                    mounts.append((deployment['metadata']['name'], container['name']))
+                    self.assertTrue(mount['readOnly'])
+                    if deployment is api:
+                        env = {e['name']: e.get('value') for e in container['env']}
+                        self.assertEqual(env['INFRABOX_GITHUB_APP_ENABLED'], 'true')
+                        self.assertEqual(env['INFRABOX_GITHUB_APP_CREDENTIALS_PATH'], mount['mountPath'])
+                        self.assertEqual(json.loads(env['INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS']), projects)
+        self.assertCountEqual(mounts, [('infrabox-api', 'api'), ('infrabox-github', 'github-trigger'),
+                                      ('infrabox-github', 'github-review')])
+
+    def test_job_auth_requires_enabled_github_app(self):
+        for options in ({'enabled': False}, {'github_enabled': False}):
+            with self.subTest(options=options):
+                result = self.render(job_auth={'enabled': True}, **options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('github.app.job_auth requires github.enabled and github.app.enabled', result.stderr)
 
     def test_disabled_app_has_no_credentials_or_mount(self):
         result = self.render(enabled=False)

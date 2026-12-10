@@ -1,0 +1,99 @@
+import copy
+import json
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+from pyinfraboxutils.github_app import GitHubAppError
+from pyinfraboxutils.github_job_auth import configure_github_job_auth
+
+
+class GitHubJobAuthTest(unittest.TestCase):
+    def setUp(self):
+        self.data = {
+            'project': {'type': 'github', 'id': 'project-id'},
+            'repository': {'name': 'velocity/vflow', 'github_api_token': 'owner-token'},
+            'build': {'is_pull_request': False},
+            'job': {'repo': {'name': 'untrusted/repo'}},
+            'env_vars': {'INFRABOX_GITHUB_PULL_REQUEST': 'false'},
+        }
+        self.policy = {'repository': 'velocity/vflow', 'repositories': ['velocity/roger']}
+        self.app = Mock()
+        self.app.get_contents_token.return_value = 'contents-token'
+        app = patch('pyinfraboxutils.github_job_auth.get_github_app', return_value=self.app)
+        self.get_app = app.start()
+        self.addCleanup(app.stop)
+
+    def configure(self, projects=None):
+        if projects is None:
+            projects = {'project-id': self.policy}
+        with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(projects)}):
+            configure_github_job_auth(self.data)
+
+    def test_unconfigured_project_is_unchanged(self):
+        original = copy.deepcopy(self.data)
+        self.configure({})
+        self.assertEqual(self.data, original)
+        self.get_app.assert_not_called()
+
+    def test_app_scope_uses_stored_project_identity_and_replaces_owner_token(self):
+        self.configure()
+        self.app.get_contents_token.assert_called_once_with('velocity/vflow', ['velocity/roger'])
+        self.assertEqual(self.data['repository'],
+                         {'name': 'velocity/vflow', 'github_contents_token': 'contents-token'})
+        self.assertNotIn('contents-token', repr(self.data['env_vars']))
+
+    def test_pr_opt_in_is_explicit_and_environment_cannot_override_it(self):
+        for permission in (None, False, 'true', True):
+            with self.subTest(permission=permission):
+                self.data['build']['is_pull_request'] = True
+                self.data['repository'] = {'name': 'velocity/vflow', 'github_api_token': 'owner-token'}
+                self.policy['allow_pull_requests'] = permission
+                self.app.reset_mock()
+                self.configure()
+                self.assertNotIn('github_api_token', self.data['repository'])
+                self.assertEqual('github_contents_token' in self.data['repository'], permission is True)
+                self.assertEqual(self.app.get_contents_token.call_count, int(permission is True))
+
+    def test_unknown_build_type_receives_no_token(self):
+        self.policy['allow_pull_requests'] = True
+        for build in ({}, {'is_pull_request': 'false'}, {'is_pull_request': None}):
+            with self.subTest(build=build):
+                self.data['build'] = build
+                self.configure()
+        self.get_app.assert_not_called()
+        self.assertNotIn('github_api_token', self.data['repository'])
+
+    def test_project_repository_mismatch_fails_before_signing(self):
+        self.data['repository']['name'] = 'velocity/different'
+        with self.assertRaisesRegex(GitHubAppError, 'does not match'):
+            self.configure()
+        self.get_app.assert_not_called()
+
+    def test_upload_projects_cannot_request_github_credentials(self):
+        self.data['project']['type'] = 'upload'
+        self.configure()
+        self.get_app.assert_not_called()
+
+    def test_missing_app_or_failed_issuance_never_falls_back_to_owner(self):
+        for app in (None, self.app):
+            with self.subTest(app=app):
+                self.data['repository']['github_api_token'] = 'owner-token'
+                self.get_app.return_value = app
+                self.app.get_contents_token.side_effect = GitHubAppError('HTTP 403')
+                with self.assertRaises(GitHubAppError):
+                    self.configure()
+                self.assertNotIn('github_api_token', self.data['repository'])
+                self.assertNotIn('github_contents_token', self.data['repository'])
+
+    def test_invalid_configuration_fails_before_signing(self):
+        for value in ('{', '[]', 'null', '{"project-id": null}', '{"project-id": {}}'):
+            with self.subTest(value=value), patch.dict(os.environ, {
+                    'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': value}):
+                with self.assertRaises(GitHubAppError):
+                    configure_github_job_auth(self.data)
+        self.get_app.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

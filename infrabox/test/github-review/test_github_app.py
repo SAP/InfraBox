@@ -240,6 +240,47 @@ class GitHubAppTest(unittest.TestCase):
         with self.assertRaises(GitHubAppError):
             self.app.get_token('team/repo')
 
+    def test_job_tokens_are_fresh_scoped_and_do_not_replace_service_token(self):
+        self.app.get_token('team/repo')
+        self.http.post.return_value = self.response(201, token='contents-token',
+                                                   expires_at='2026-12-04T01:00:00Z')
+        for _ in range(2):
+            self.assertEqual(self.app.get_contents_token('TEAM/Repo', ['team/dep', 'TEAM/Dep']),
+                             'contents-token')
+        self.assertEqual(self.http.get.call_count, 3)
+        self.assertEqual(self.http.post.call_count, 3)
+        for call in self.http.post.call_args_list[1:]:
+            self.assertEqual(call.args[0], API + '/app/installations/456/access_tokens')
+            self.assertEqual(call.kwargs['json'],
+                             {'repositories': ['dep'], 'permissions': {'contents': 'read'}})
+            self.assertFalse(call.kwargs['allow_redirects'])
+        self.assertEqual(self.app.get_token('team/repo'), 'app-token')
+        self.assertEqual(self.http.post.call_count, 3)
+
+    def test_job_tokens_use_project_installation(self):
+        self.http.get.return_value = self.response(200, id=789)
+        self.app.get_contents_token('other/repo', ['other/dep'])
+        self.assertEqual(self.http.get.call_args.args[0], API + '/repos/other/repo/installation')
+        self.assertEqual(self.http.post.call_args.args[0], API + '/app/installations/789/access_tokens')
+
+    def test_job_token_requires_explicit_same_owner_repositories(self):
+        for scope in (None, [], 'team/dep', ['other/dep'], ['team/..'], [None],
+                      ['team/dep'] * 501, ['team/dep', 'other/dep']):
+            with self.subTest(scope=scope), self.assertRaises(GitHubAppError):
+                self.app.get_contents_token('team/repo', scope)
+        self.http.get.assert_not_called()
+        self.http.post.assert_not_called()
+
+    def test_job_token_failure_never_returns_cached_service_token(self):
+        self.app.get_token('team/repo')
+        self.http.post.return_value = self.response(422, token='sensitive-response')
+        with self.assertRaisesRegex(GitHubAppError, 'HTTP 422') as error:
+            self.app.get_contents_token('team/repo', ['team/missing-dep'])
+        self.assertNotIn('sensitive-response', str(error.exception))
+        self.http.get.return_value = self.response(404)
+        with self.assertRaisesRegex(GitHubAppError, 'HTTP 404'):
+            self.app.get_contents_token('team/repo', ['team/dep'])
+
 
 if __name__ == '__main__':
     unittest.main()

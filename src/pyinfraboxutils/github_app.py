@@ -1,4 +1,4 @@
-"""Installation authentication for GitHub triggers and commit statuses."""
+"""Installation authentication for GitHub services and job dependencies."""
 import os
 import re
 import threading
@@ -12,6 +12,14 @@ import requests
 
 class GitHubAppError(Exception):
     pass
+
+
+def normalize_repository(repository):
+    if (not isinstance(repository, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+', repository)
+            or any(part in ('.', '..') for part in repository.split('/'))):
+        raise GitHubAppError('Invalid GitHub repository')
+    return repository.lower()
 
 
 class GitHubApp:
@@ -61,11 +69,56 @@ class GitHubApp:
         except (KeyError, TypeError, ValueError) as exc:
             raise GitHubAppError('Invalid GitHub App installation response') from exc
 
+    @staticmethod
+    def _app_headers(credentials, now):
+        app_id, private_key = credentials
+        try:
+            encoded = jwt.encode({'iss': app_id, 'iat': int(now) - 60,
+                                  'exp': int(now) + 540}, private_key, algorithm='RS256')
+        except Exception as exc:
+            raise GitHubAppError('Could not sign GitHub App JWT') from exc
+        if isinstance(encoded, bytes):
+            encoded = encoded.decode('ascii')
+        return {'Authorization': 'Bearer ' + encoded,
+                'Accept': 'application/vnd.github+json', 'User-Agent': 'InfraBox'}
+
+    def _request_token(self, installation_id, headers, scope):
+        response = self._post(
+            self.api_url + '/app/installations/%s/access_tokens' % installation_id,
+            headers=headers, json=scope)
+        if response.status_code != 201:
+            raise GitHubAppError('GitHub App token request HTTP %s' % response.status_code)
+        try:
+            data = response.json()
+            if not isinstance(data['expires_at'], str):
+                raise ValueError('Invalid expiry')
+            expires_at = datetime.fromisoformat(data['expires_at'].replace('Z', '+00:00')).timestamp()
+            token = data['token']
+            if not isinstance(token, str) or not token or expires_at <= time.time() + 60:
+                raise ValueError('Invalid token or expiry')
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GitHubAppError('Invalid GitHub App token response') from exc
+        return token, expires_at
+
+    def get_contents_token(self, repository, repositories):
+        """Mint a fresh read-only token, never sharing the service token cache."""
+        repository = normalize_repository(repository)
+        if not isinstance(repositories, list) or not 1 <= len(repositories) <= 500:
+            raise GitHubAppError('Job authentication requires 1 to 500 explicit repositories')
+        repositories = [normalize_repository(repo) for repo in repositories]
+        owner = repository.split('/')[0]
+        if any(repo.split('/')[0] != owner for repo in repositories):
+            raise GitHubAppError('Job repositories must belong to the project repository owner')
+        scope = {'repositories': sorted({repo.split('/')[1] for repo in repositories}),
+                 'permissions': {'contents': 'read'}}
+        with self._lock:
+            headers = self._app_headers(self._read_credentials(), time.time())
+            installation_id = self._get_installation(repository, headers)
+            token, _ = self._request_token(installation_id, headers, scope)
+            return token
+
     def get_token(self, repository, force=False):
-        if (not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+', repository)
-                or any(part in ('.', '..') for part in repository.split('/'))):
-            raise GitHubAppError('Invalid GitHub repository')
-        repository = repository.lower()
+        repository = normalize_repository(repository)
         with self._lock:
             credentials = self._read_credentials()
             now = time.time()
@@ -82,16 +135,7 @@ class GitHubApp:
             token, expires_at = self._tokens.get(installation_id, (None, 0))
             if token and now < expires_at - 60:
                 return token
-            app_id, private_key = credentials
-            try:
-                encoded = jwt.encode({'iss': app_id, 'iat': int(now) - 60,
-                                      'exp': int(now) + 540}, private_key, algorithm='RS256')
-            except Exception as exc:
-                raise GitHubAppError('Could not sign GitHub App JWT') from exc
-            if isinstance(encoded, bytes):
-                encoded = encoded.decode('ascii')
-            headers = {'Authorization': 'Bearer ' + encoded,
-                       'Accept': 'application/vnd.github+json', 'User-Agent': 'InfraBox'}
+            headers = self._app_headers(credentials, now)
             if installation_id is None:
                 installation_id = self._get_installation(repository, headers)
                 # Bound staleness after transfers or App reinstallation.
@@ -100,21 +144,7 @@ class GitHubApp:
             if not force and token and now < expires_at - 60:
                 return token
             self._tokens.pop(installation_id, None)
-            response = self._post(
-                self.api_url + '/app/installations/%s/access_tokens' % installation_id,
-                headers=headers, json={})
-            if response.status_code != 201:
-                raise GitHubAppError('GitHub App token request HTTP %s' % response.status_code)
-            try:
-                data = response.json()
-                if not isinstance(data['expires_at'], str):
-                    raise ValueError('Invalid expiry')
-                expires_at = datetime.fromisoformat(data['expires_at'].replace('Z', '+00:00')).timestamp()
-                token = data['token']
-                if not isinstance(token, str) or not token or expires_at <= time.time() + 60:
-                    raise ValueError('Invalid token or expiry')
-            except (KeyError, TypeError, ValueError) as exc:
-                raise GitHubAppError('Invalid GitHub App token response') from exc
+            token, expires_at = self._request_token(installation_id, headers, {})
             self._tokens[installation_id] = (token, expires_at)
             return token
 
