@@ -257,6 +257,52 @@ class GitHubAppTest(unittest.TestCase):
         self.assertEqual(self.app.get_token('team/repo'), 'app-token')
         self.assertEqual(self.http.post.call_count, 3)
 
+    def test_cross_owner_tokens_are_scoped_fresh_and_isolated_from_service_cache(self):
+        self.app.get_token('team/repo')
+        self.http.reset_mock()
+        self.http.get.side_effect = lambda url, **kwargs: self.response(
+            200, id=789 if '/personal/' in url else 456)
+        self.http.post.side_effect = lambda url, **kwargs: self.response(
+            201, token='personal-token' if '/789/' in url else 'team-token',
+            expires_at='2026-12-04T01:00:00Z')
+        for _ in range(2):
+            self.assertEqual(self.app.get_contents_tokens(
+                ['team/dep', 'TEAM/Dep', 'personal/bus', 'team/second']),
+                {'team/dep': 'team-token', 'team/second': 'team-token',
+                 'personal/bus': 'personal-token'})
+        self.assertEqual(self.http.get.call_count, 4)
+        self.assertEqual(self.http.post.call_count, 4)
+        for call in self.http.post.call_args_list:
+            names = ['bus'] if '/789/' in call.args[0] else ['dep', 'second']
+            self.assertEqual(call.kwargs['json'],
+                             {'repositories': names, 'permissions': {'contents': 'read'}})
+            self.assertFalse(call.kwargs['allow_redirects'])
+        self.assertEqual(self.app.get_token('team/repo'), 'app-token')
+        self.assertEqual(self.http.post.call_count, 4)
+
+    def test_cross_owner_invalid_scope_fails_before_requests(self):
+        for scope in (None, [], 'team/dep', [None], ['team/..'], ['team/dep'] * 501):
+            with self.subTest(scope=scope), self.assertRaises(GitHubAppError):
+                self.app.get_contents_tokens(scope)
+        self.http.get.assert_not_called()
+        self.http.post.assert_not_called()
+
+    def test_cross_owner_lookup_failure_does_not_mint_partial_tokens(self):
+        self.http.get.side_effect = [self.response(200, id=789), self.response(404)]
+        with self.assertRaisesRegex(GitHubAppError, 'HTTP 404'):
+            self.app.get_contents_tokens(['team/dep', 'personal/bus'])
+        self.http.post.assert_not_called()
+
+    def test_cross_owner_mint_failure_does_not_return_partial_tokens(self):
+        self.http.get.side_effect = [self.response(200, id=789), self.response(200, id=456)]
+        self.http.post.side_effect = [self.response(
+            201, token='partial-secret', expires_at='2026-12-04T01:00:00Z'),
+            self.response(403, message='sensitive-response')]
+        with self.assertRaisesRegex(GitHubAppError, 'HTTP 403') as error:
+            self.app.get_contents_tokens(['team/dep', 'personal/bus'])
+        self.assertNotIn('secret', str(error.exception))
+        self.assertNotIn('sensitive-response', str(error.exception))
+
     def test_job_tokens_use_project_installation(self):
         self.http.get.return_value = self.response(200, id=789)
         self.app.get_contents_token('other/repo', ['other/dep'])

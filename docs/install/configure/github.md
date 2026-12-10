@@ -154,10 +154,11 @@ setting unchanged if other jobs still depend on it. Source checkout continues
 to use the project's SSH key.
 
 Grant the App **Contents: Read-only** and approve the permission on the project's
-installation. That installation must cover the project repository and all listed
-dependencies. Enable job authentication and explicitly allow jobs and repositories for
-each InfraBox project UUID in operator-managed Helm values. All repositories in
-one policy must have the same owner. No repositories are implicitly included:
+installation and on each dependency owner's installation. Dependencies may belong
+to organizations or personal accounts on the configured GitHub host; each must
+be accessible to the App. Enable job authentication and explicitly allow jobs
+and repositories for each InfraBox project UUID in operator-managed Helm values.
+No repositories are implicitly included:
 
 ```yaml
 github:
@@ -174,6 +175,7 @@ github:
                         - g/validation/mod
                     repositories:
                         - velocity/roger
+                        - d040180/bus
                     allow_pull_requests: false
 ```
 
@@ -196,16 +198,26 @@ Deploy the updated API and job runner images before enabling the feature. The
 chart then mounts the App credentials read-only into the API service as well as
 the GitHub services. The signing key never goes to runners or job containers.
 At job bootstrap, the API checks the stored project, job name, repository and PR identity,
-then requests a fresh installation token restricted to the listed repositories
-and `contents: read`. It never shares the service token used for statuses.
+then groups dependencies by installation and requests a fresh token for each,
+restricted to that installation's listed repositories and `contents: read`.
+It never shares the service token used for statuses.
 For selected jobs it removes the owner's token from the bootstrap response,
 including PR builds; App failures never fall back to it. Network failures, rate
 limits and GitHub 5xx responses return HTTP 503 so the runner retries bootstrap.
 Permanent configuration or permission errors return HTTP 400 and stop the job.
 
-The runner provides `GITHUB_BASE_URL=https://x-access-token:<token>@<github-host>`
-and does not automatically export `GITHUB_OAUTH_TOKEN` in App mode. Explicitly
-configured job environment variables and secrets are preserved. Existing scripts can keep:
+For dependencies under the project owner, the runner keeps providing
+`GITHUB_BASE_URL=https://x-access-token:<token>@<github-host>`. For cross-owner
+dependencies, it provides the plain HTTPS host in `GITHUB_BASE_URL` and passes
+repository URL rewrites through `GIT_CONFIG_PARAMETERS`. Git, including Git
+invoked by `go mod`, inherits these rewrites and uses the corresponding token.
+These repository prefixes take precedence over a host-wide rewrite. No global
+Git configuration is required for this mode. Tools that use HTTPS directly
+without Git do not interpret these settings.
+
+The runner does not automatically export `GITHUB_OAUTH_TOKEN` in App mode.
+Explicit job environment variables and secrets are preserved; existing
+`GIT_CONFIG_PARAMETERS` entries are retained. Existing scripts can keep:
 
 ```bash
 set +x
@@ -214,9 +226,15 @@ set -x
 go mod tidy
 ```
 
-GitHub installation tokens expire after about one hour from job bootstrap. This
-static URL is not refreshed while the job runs; fetch dependencies early or use
+Docker-image jobs receive the Git settings in their runtime environment. For
+dependency downloads during Docker or Compose image builds, the Dockerfile must
+declare `ARG GIT_CONFIG_PARAMETERS` before the relevant `RUN` command (alongside
+`ARG GITHUB_BASE_URL` if used). Deploy both updated API and runner images before
+enabling a cross-owner policy; older runners cannot interpret the token map.
+
+GitHub installation tokens expire after about one hour from job bootstrap. These
+credentials are not refreshed while the job runs; fetch dependencies early or use
 a dependency proxy for longer-running workflows. The runner masks the token in
 its own configuration and build-command logs, but cannot mask arbitrary commands
-inside a container. Avoid printing the URL or retaining it in artifacts or image
+inside a container. Avoid printing the URL or Git settings or retaining them in artifacts or image
 layers (including Docker build arguments and committed container environments).

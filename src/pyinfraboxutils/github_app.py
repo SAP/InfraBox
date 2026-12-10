@@ -131,6 +131,30 @@ class GitHubApp:
             token, _ = self._request_token(installation_id, headers, scope)
             return token
 
+    def get_contents_tokens(self, repositories):
+        """Mint independent, read-only dependency tokens across installations."""
+        if not isinstance(repositories, list) or not 1 <= len(repositories) <= 500:
+            raise GitHubAppError('Job authentication requires 1 to 500 explicit repositories')
+        repositories = sorted({normalize_repository(repo) for repo in repositories})
+        with self._lock:
+            headers = self._app_headers(self._read_credentials(), time.time())
+            installations = {}
+            owners = {}
+            for repository in repositories:
+                owner = repository.split('/')[0]
+                # GitHub installs an App once per account. Discover via an
+                # explicitly allowed repository, including personal accounts.
+                if owner not in owners:
+                    owners[owner] = self._get_installation(repository, headers)
+                installations.setdefault(owners[owner], []).append(repository)
+            tokens = {}
+            for installation_id, group in installations.items():
+                scope = {'repositories': sorted({repo.split('/')[1] for repo in group}),
+                         'permissions': {'contents': 'read'}}
+                token, _ = self._request_token(installation_id, headers, scope)
+                tokens.update({repo: token for repo in group})
+            return tokens
+
     def get_token(self, repository, force=False):
         repository = normalize_repository(repository)
         with self._lock:
