@@ -279,10 +279,15 @@ github:
 
     token_access: false
 
-    # GitHub App authentication for PR triggers and commit status reporting.
+    # GitHub App authentication for PR triggers, statuses and optional job dependencies.
     app:
         enabled: false
         secret_name: infrabox-github-app
+        job_auth:
+            enabled: false
+            # Project UUID -> repository, jobs, repositories, allow_pull_requests (default false).
+            # See docs/install/configure/github.md for a scoped dependency example.
+            projects: {}
         external_secret:
             enabled: false
             refresh_interval: 1h

@@ -27,9 +27,14 @@ class ApiConsole(object):
             sys.stdout.flush()
 
     def execute_mask(self, command, cwd=None, shell=False, show=False, env=None, ignore_error=False, show_cmd=True, retry=False, mask=None):
-        if not mask or not show_cmd:
+        masks = [mask] if isinstance(mask, str) else (mask or [])
+        masks = sorted({value for value in masks if value}, key=len, reverse=True)
+        if not masks or not show_cmd:
             return self.execute(command, cwd, shell, show, env, ignore_error, show_cmd, retry)
-        self.collect(' '.join([x.replace(mask, '********') for x in command]), show=True)
+        masked_command = ' '.join(command)
+        for value in masks:
+            masked_command = masked_command.replace(value, '********')
+        self.collect(masked_command, show=True)
         self.execute(command, cwd, shell, show, env, ignore_error, False, retry)
 
     def execute(self, command, cwd=None, shell=False, show=False, env=None, ignore_error=False, show_cmd=True, retry=False):

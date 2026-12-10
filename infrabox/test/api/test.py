@@ -7,6 +7,7 @@ import sys
 from xmlrunner import XMLTestRunner
 
 from job_api_test import JobApiTest
+from test_github_job_auth import GitHubJobAuthTest
 from build_test import BuildTest
 from job_test import JobTest
 from project_test import ProjectTest
@@ -28,6 +29,7 @@ if __name__ == '__main__':
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(ProjectTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TriggerTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(JobApiTest))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(GitHubJobAuthTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(BuildTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(JobTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(CollaboratorsTest))

@@ -31,6 +31,8 @@ from pyinfraboxutils.storage import storage
 from pyinfraboxutils.secrets import decrypt_secret
 from pyinfraboxutils import get_root_url
 from pyinfraboxutils.request_diagnostics import request_stage, trace_call, trace_stage
+from pyinfraboxutils.github_app import GitHubAppError, GitHubAppTransientError
+from pyinfraboxutils.github_job_auth import configure_github_job_auth
 
 logger = get_logger(__name__)
 
@@ -674,6 +676,14 @@ class Job(Resource):
                     abort(400, "Secret %s not found" % value)
 
                 data['secrets'][name] = secret
+
+        # Mint dependency credentials after slow secret retrieval to preserve their TTL.
+        try:
+            configure_github_job_auth(data)
+        except GitHubAppTransientError as exc:
+            abort(503, str(exc))
+        except GitHubAppError as exc:
+            abort(400, str(exc))
 
         return jsonify(data)
 

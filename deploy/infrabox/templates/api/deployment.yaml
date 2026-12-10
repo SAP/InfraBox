@@ -1,3 +1,7 @@
+{{- $jobAuth := .Values.github.app.job_auth.enabled -}}
+{{- if and $jobAuth (not (and .Values.github.enabled .Values.github.app.enabled)) -}}
+{{- fail "github.app.job_auth requires github.enabled and github.app.enabled" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,6 +58,11 @@ spec:
                 {{ include "mounts_rsa_private" . | indent 16 }}
                 {{ include "mounts_gcs" . | indent 16 }}
                 {{ include "mounts_saml" . | indent 16 }}
+                {{ if $jobAuth }}
+                - name: github-app-credentials
+                  mountPath: /var/run/secrets/infrabox.net/github-app
+                  readOnly: true
+                {{ end }}
                 {{ if .Values.dev.enabled }}
                 -
                     name: code
@@ -87,6 +96,14 @@ spec:
                 {{ include "env_ha" . | indent 16 }}
                 {{ include "env_opa" . | indent 16 }}
                 {{ include "env_legal" . | indent 16 }}
+                {{ if $jobAuth }}
+                - name: INFRABOX_GITHUB_APP_ENABLED
+                  value: "true"
+                - name: INFRABOX_GITHUB_APP_CREDENTIALS_PATH
+                  value: /var/run/secrets/infrabox.net/github-app
+                - name: INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS
+                  value: {{ .Values.github.app.job_auth.projects | toJson | quote }}
+                {{ end }}
                 -
                     name: INFRABOX_GERRIT_ENABLED
                     value: {{ .Values.gerrit.enabled | quote }}
@@ -97,3 +114,8 @@ spec:
                 {{ include "volumes_gerrit" . | indent 16 }}
                 {{ include "volumes_saml" . | indent 16 }}
                 {{ include "volumes_dev" . | indent 16 }}
+                {{ if $jobAuth }}
+                - name: github-app-credentials
+                  secret:
+                    secretName: {{ .Values.github.app.secret_name | quote }}
+                {{ end }}

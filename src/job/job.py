@@ -300,6 +300,13 @@ class RunJob(Job):
         if os.environ.get('INFRABOX_GITHUB_ENABLED') == "false":
             self.console.collect("Github not enabled", show=True)
             return
+        contents_token = self.repository.get('github_contents_token')
+        if contents_token:
+            self.environment['GITHUB_BASE_URL'] = "https://x-access-token:%s@%s" % (
+                contents_token, self.github_host)
+            self.console.collect("GITHUB_BASE_URL=https://x-access-token:********@" + self.github_host,
+                                 show=True)
+            return
         if not self.enable_token_access:
             self.console.collect("Github token not configured", show=True)
             self.environment['GITHUB_BASE_URL'] = "https://" + self.github_host
@@ -750,7 +757,10 @@ class RunJob(Job):
             if parallel_build:
                 cmds.append('--parallel')
 
-            c.execute_mask(cmds,show=True, env=self.environment, mask=self.repository.get('github_api_token', None))
+            c.execute_mask(cmds, show=True, env=self.environment,
+                           mask=[self.repository.get('github_contents_token'),
+                                 self.repository.get('github_api_token'),
+                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
 
             c.header("Run docker-compose", show=True)
 
@@ -1004,7 +1014,10 @@ class RunJob(Job):
             if  self.job['definition'].get('enable_docker_build_kit', False) is True:
                 os.environ['DOCKER_BUILDKIT'] = '1'
 
-            c.execute_mask(cmd, cwd=cwd, show=True, mask=self.repository.get('github_api_token', None))
+            c.execute_mask(cmd, cwd=cwd, show=True,
+                           mask=[self.repository.get('github_contents_token'),
+                                 self.repository.get('github_api_token'),
+                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
             self.cache_docker_image(image_name, cache_image)
 
         except Exception as e:
@@ -1210,9 +1223,10 @@ class RunJob(Job):
             infrabox_paths = {}
 
         self.rewrite_depends_on(data)
-        # Old jobs may contain an owner's token in repo metadata. Never propagate it.
+        # Never propagate bootstrap credentials into generated job metadata.
         if repo is not None:
-            repo = {key: value for key, value in repo.items() if key != 'github_api_token'}
+            repo = {key: value for key, value in repo.items()
+                    if key not in ('github_api_token', 'github_contents_token')}
 
         jobs = []
         for job in data['jobs']:
@@ -1225,6 +1239,7 @@ class RunJob(Job):
                 job['repo'] = dict(repo) if repo is not None else None
             if job['repo'] is not None:
                 job['repo'].pop('github_api_token', None)
+                job['repo'].pop('github_contents_token', None)
 
             job['infrabox_context'] = os.path.normpath(infrabox_context)
 
