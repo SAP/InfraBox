@@ -14,10 +14,11 @@ class GitHubJobAuthTest(unittest.TestCase):
             'project': {'type': 'github', 'id': 'project-id'},
             'repository': {'name': 'velocity/vflow', 'github_api_token': 'owner-token'},
             'build': {'is_pull_request': False},
-            'job': {'repo': {'name': 'untrusted/repo'}},
+            'job': {'name': 'g/validation/mod', 'repo': {'name': 'untrusted/repo'}},
             'env_vars': {'INFRABOX_GITHUB_PULL_REQUEST': 'false'},
         }
-        self.policy = {'repository': 'velocity/vflow', 'repositories': ['velocity/roger']}
+        self.policy = {'repository': 'velocity/vflow', 'jobs': ['g/validation/mod'],
+                       'repositories': ['velocity/roger']}
         self.app = Mock()
         self.app.get_contents_token.return_value = 'contents-token'
         app = patch('pyinfraboxutils.github_job_auth.get_github_app', return_value=self.app)
@@ -42,6 +43,38 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.assertEqual(self.data['repository'],
                          {'name': 'velocity/vflow', 'github_contents_token': 'contents-token'})
         self.assertNotIn('contents-token', repr(self.data['env_vars']))
+
+    def test_unselected_jobs_are_unchanged_even_with_spoofed_environment(self):
+        self.data['env_vars']['INFRABOX_JOB_NAME'] = 'g/validation/mod'
+        for name in ('g/bgu-generator', 'g/bgu-generator.1', 'mod', 'other/validation/mod',
+                     'g/validation/mod/child', 'g/validation/mod1', 'g/validation/mod.extra'):
+            for is_pr in (False, True):
+                with self.subTest(name=name, is_pr=is_pr):
+                    self.data['job']['name'] = name
+                    self.data['build']['is_pull_request'] = is_pr
+                    original = copy.deepcopy(self.data)
+                    self.configure()
+                    self.assertEqual(self.data, original)
+        self.get_app.assert_not_called()
+
+    def test_selected_job_retries_including_parent_retries_receive_app_token(self):
+        for name in ('g/validation/mod.1', 'g.1/validation/mod', 'g.1/validation.2/mod.10'):
+            with self.subTest(name=name):
+                self.data['job']['name'] = name
+                self.data['repository']['github_api_token'] = 'owner-token'
+                self.configure()
+                self.assertNotIn('github_api_token', self.data['repository'])
+                self.assertEqual(self.data['repository']['github_contents_token'], 'contents-token')
+        self.assertEqual(self.app.get_contents_token.call_count, 3)
+
+    def test_missing_or_invalid_job_allowlist_fails_before_signing(self):
+        for jobs in (None, [], 'g/validation/mod', [None], [''], [' '], [True],
+                     ['g/validation/mod', 1]):
+            with self.subTest(jobs=jobs):
+                self.policy['jobs'] = jobs
+                with self.assertRaisesRegex(GitHubAppError, 'explicit job names'):
+                    self.configure()
+        self.get_app.assert_not_called()
 
     def test_pr_opt_in_is_explicit_and_environment_cannot_override_it(self):
         for permission in (None, False, 'true', True):

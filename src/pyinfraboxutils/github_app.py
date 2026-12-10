@@ -14,6 +14,10 @@ class GitHubAppError(Exception):
     pass
 
 
+class GitHubAppTransientError(GitHubAppError):
+    pass
+
+
 def normalize_repository(repository):
     if (not isinstance(repository, str)
             or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+', repository)
@@ -50,7 +54,17 @@ class GitHubApp:
             return self.session.post(url, timeout=10, verify=self.verify,
                                      allow_redirects=False, **kwargs)
         except requests.RequestException as exc:
-            raise GitHubAppError('GitHub App request failed (%s)' % type(exc).__name__) from exc
+            raise GitHubAppTransientError('GitHub App request failed (%s)' % type(exc).__name__) from exc
+
+    @staticmethod
+    def _raise_http_error(response, operation):
+        rate_limited = response.status_code == 403 and (
+            response.headers.get('X-RateLimit-Remaining') == '0'
+            or response.headers.get('Retry-After') is not None)
+        error = GitHubAppTransientError if (response.status_code == 429
+                                            or 500 <= response.status_code < 600
+                                            or rate_limited) else GitHubAppError
+        raise error('GitHub App %s request HTTP %s' % (operation, response.status_code))
 
     def _get_installation(self, repository, headers):
         try:
@@ -58,9 +72,9 @@ class GitHubApp:
                                         headers=headers, timeout=10, verify=self.verify,
                                         allow_redirects=False)
         except requests.RequestException as exc:
-            raise GitHubAppError('GitHub App request failed (%s)' % type(exc).__name__) from exc
+            raise GitHubAppTransientError('GitHub App request failed (%s)' % type(exc).__name__) from exc
         if response.status_code != 200:
-            raise GitHubAppError('GitHub App installation request HTTP %s' % response.status_code)
+            self._raise_http_error(response, 'installation')
         try:
             installation_id = response.json()['id']
             if type(installation_id) is not int or installation_id <= 0:
@@ -87,7 +101,7 @@ class GitHubApp:
             self.api_url + '/app/installations/%s/access_tokens' % installation_id,
             headers=headers, json=scope)
         if response.status_code != 201:
-            raise GitHubAppError('GitHub App token request HTTP %s' % response.status_code)
+            self._raise_http_error(response, 'token')
         try:
             data = response.json()
             if not isinstance(data['expires_at'], str):

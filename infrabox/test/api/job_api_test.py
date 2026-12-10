@@ -1,7 +1,9 @@
 from os import getcwd, stat, remove
 
 import json
+from unittest.mock import patch
 
+from pyinfraboxutils.github_app import GitHubAppError, GitHubAppTransientError
 from pyinfraboxutils.storage import storage
 from temp_tools import TestClient, TestUtils
 from test_template import ApiTestTemplate
@@ -21,6 +23,20 @@ class JobApiTest(ApiTestTemplate):
         r = TestClient.get(self.url_ns + '/job', self.job_headers)
         self.assertEqual(r['project']['id'], self.project_id)
         self.assertEqual(r['job']['id'], self.job_id)
+
+    def test_github_auth_bootstrap_error_status_and_recovery(self):
+        TestClient.execute("""INSERT INTO source_upload (id, project_id, filename, filesize)
+                           VALUES (%s, %s, %s, %s)
+                           """, [self.source_upload_id, self.project_id, 'temp_file.json', 100])
+        for error, status in ((GitHubAppTransientError('GitHub App token request HTTP 503'), 503),
+                              (GitHubAppError('GitHub App token request HTTP 403'), 400)):
+            with self.subTest(status=status), patch(
+                    'api.handlers.job_api.configure_github_job_auth', side_effect=[error, None]):
+                response = TestClient.app.get('/' + self.url_ns + '/job', headers=self.job_headers)
+                self.assertEqual(response.status_code, status)
+                response = TestClient.app.get('/' + self.url_ns + '/job', headers=self.job_headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()['job']['id'], self.job_id)
 
     def test_source(self):
         data = {"data": "dummy_data"}

@@ -302,7 +302,6 @@ class RunJob(Job):
             return
         contents_token = self.repository.get('github_contents_token')
         if contents_token:
-            self.environment.pop('GITHUB_OAUTH_TOKEN', None)
             self.environment['GITHUB_BASE_URL'] = "https://x-access-token:%s@%s" % (
                 contents_token, self.github_host)
             self.console.collect("GITHUB_BASE_URL=https://x-access-token:********@" + self.github_host,
@@ -759,7 +758,9 @@ class RunJob(Job):
                 cmds.append('--parallel')
 
             c.execute_mask(cmds, show=True, env=self.environment,
-                           mask=self.repository.get('github_contents_token') or self.repository.get('github_api_token'))
+                           mask=[self.repository.get('github_contents_token'),
+                                 self.repository.get('github_api_token'),
+                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
 
             c.header("Run docker-compose", show=True)
 
@@ -1014,7 +1015,9 @@ class RunJob(Job):
                 os.environ['DOCKER_BUILDKIT'] = '1'
 
             c.execute_mask(cmd, cwd=cwd, show=True,
-                           mask=self.repository.get('github_contents_token') or self.repository.get('github_api_token'))
+                           mask=[self.repository.get('github_contents_token'),
+                                 self.repository.get('github_api_token'),
+                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
             self.cache_docker_image(image_name, cache_image)
 
         except Exception as e:

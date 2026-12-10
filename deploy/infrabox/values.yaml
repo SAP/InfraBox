@@ -285,7 +285,7 @@ github:
         secret_name: infrabox-github-app
         job_auth:
             enabled: false
-            # Project UUID -> repository, repositories, allow_pull_requests (default false).
+            # Project UUID -> repository, jobs, repositories, allow_pull_requests (default false).
             # See docs/install/configure/github.md for a scoped dependency example.
             projects: {}
         external_secret:

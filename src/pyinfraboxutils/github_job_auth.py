@@ -1,6 +1,7 @@
 """Server-side policy for GitHub App credentials exposed to jobs."""
 import json
 import os
+import re
 
 from pyinfraboxutils.github_app import GitHubAppError, get_github_app, normalize_repository
 
@@ -20,11 +21,20 @@ def configure_github_job_auth(data):
     if project_id not in projects:
         return
 
-    repository = data['repository']
-    repository.pop('github_api_token', None)
     policy = projects[project_id]
     if not isinstance(policy, dict):
         raise GitHubAppError('Invalid GitHub App job authentication project policy')
+    jobs = policy.get('jobs')
+    if (not isinstance(jobs, list) or not jobs
+            or any(not isinstance(job, str) or not job.strip() for job in jobs)):
+        raise GitHubAppError('GitHub App job authentication requires explicit job names')
+    # Match full job paths, ignoring only InfraBox retry suffixes on each segment.
+    job_name = re.sub(r'[.][0-9]+(?=/|$)', '', data['job']['name'])
+    if job_name not in jobs:
+        return
+
+    repository = data['repository']
+    repository.pop('github_api_token', None)
     name = normalize_repository(repository['name'])
     if name != normalize_repository(policy.get('repository')):
         raise GitHubAppError('GitHub App job authentication repository does not match project')

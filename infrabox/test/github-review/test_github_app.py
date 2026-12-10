@@ -9,7 +9,7 @@ import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from pyinfraboxutils.github_app import GitHubApp, GitHubAppError
+from pyinfraboxutils.github_app import GitHubApp, GitHubAppError, GitHubAppTransientError
 
 API = 'https://github.example.com/api/v3'
 STATUS = API + '/repos/team/repo/statuses/' + 'a' * 40
@@ -40,7 +40,7 @@ class GitHubAppTest(unittest.TestCase):
 
     @staticmethod
     def response(code, **data):
-        response = Mock(status_code=code)
+        response = Mock(status_code=code, headers={})
         response.json.return_value = data
         return response
 
@@ -280,6 +280,39 @@ class GitHubAppTest(unittest.TestCase):
         self.http.get.return_value = self.response(404)
         with self.assertRaisesRegex(GitHubAppError, 'HTTP 404'):
             self.app.get_contents_token('team/repo', ['team/dep'])
+
+    def test_job_auth_http_errors_distinguish_retryable_from_permanent_failures(self):
+        cases = [(429, {}, True), (500, {}, True), (502, {}, True), (503, {}, True),
+                 (403, {'X-RateLimit-Remaining': '0'}, True),
+                 (403, {'Retry-After': '60'}, True), (403, {}, False),
+                 (403, {'X-RateLimit-Remaining': '100'}, False),
+                 (401, {}, False), (404, {}, False), (422, {}, False)]
+        for phase in ('lookup', 'mint'):
+            for code, headers, transient in cases:
+                with self.subTest(phase=phase, code=code, headers=headers):
+                    self.http.get.return_value = self.response(200, id=456)
+                    self.http.post.return_value = self.response(
+                        201, token='app-token', expires_at='2026-12-04T01:00:00Z')
+                    failure = self.response(code, message='sensitive-response')
+                    failure.headers = headers
+                    method = self.http.get if phase == 'lookup' else self.http.post
+                    method.return_value = failure
+                    with self.assertRaises(GitHubAppError) as error:
+                        self.app.get_contents_token('team/repo', ['team/dep'])
+                    expected = GitHubAppTransientError if transient else GitHubAppError
+                    self.assertIs(type(error.exception), expected)
+                    self.assertNotIn('sensitive-response', str(error.exception))
+
+    def test_job_auth_network_failures_are_retryable_and_sanitized(self):
+        for method in (self.http.get, self.http.post):
+            for failure in (requests.ReadTimeout, requests.ConnectionError):
+                with self.subTest(method=method, failure=failure):
+                    method.side_effect = failure('sensitive-request')
+                    with self.assertRaises(GitHubAppTransientError) as error:
+                        self.app.get_contents_token('team/repo', ['team/dep'])
+                    self.assertNotIn('sensitive-request', str(error.exception))
+                    self.assertIn(failure.__name__, str(error.exception))
+                    method.side_effect = None
 
 
 if __name__ == '__main__':

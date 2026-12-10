@@ -25,6 +25,25 @@ class JobRequestTest(unittest.TestCase):
         self.job = Job()
 
     @patch('infrabox_job.job.time.sleep')
+    def test_service_unavailable_retries_and_loads_app_token_and_secrets(self, sleep):
+        unavailable = Mock(status_code=503)
+        unavailable.json.return_value = {'message': 'GitHub App token request HTTP 429'}
+        success = Mock(status_code=200)
+        success.json.return_value = {
+            'job': {'id': 'test-job'}, 'project': {}, 'build': {'is_pull_request': False},
+            'repository': {'github_contents_token': 'contents-token'}, 'commit': {},
+            'dependencies': [], 'parents': [], 'env_vars': {},
+            'secrets': {'GITHUB_OAUTH_TOKEN': 'explicit-token'}, 'registries': [], 'deployments': [],
+        }
+        with patch('infrabox_job.job.requests.get', side_effect=[unavailable, success]) as get, \
+                redirect_stdout(io.StringIO()):
+            self.job.load_data()
+        self.assertEqual(get.call_count, 2)
+        sleep.assert_any_call(1)
+        self.assertEqual(self.job.repository, {'github_contents_token': 'contents-token'})
+        self.assertEqual(self.job.environment['GITHUB_OAUTH_TOKEN'], 'explicit-token')
+
+    @patch('infrabox_job.job.time.sleep')
     def test_pull_request_metadata_blocks_token_access_even_with_spoofed_environment(self, _sleep):
         for build, expected in (({'is_pull_request': True}, False),
                                 ({'is_pull_request': False}, True), ({}, False)):
