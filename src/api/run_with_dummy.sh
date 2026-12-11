@@ -1,3 +1,4 @@
+# Dummy credentials below are for local debugging only.
 SCRIPTPATH="$( cd "$(dirname "$0")" ; pwd -P )"
 
 export PYTHONPATH=$PYTHONPATH:$SCRIPTPATH/..
@@ -12,7 +13,7 @@ export INFRABOX_DATABASE_DB=postgres
 export INFRABOX_DATABASE_PORT=5439
 export INFRABOX_DATABASE_HOST=localhost
 export INFRABOX_DATABASE_USER=postgres
-export INFRABOX_DATABASE_PASSWORD=postgres
+export INFRABOX_DATABASE_PASSWORD=dummy
 
 # Open Policy Agent (OPA)
 export INFRABOX_OPA_HOST=localhost
@@ -33,8 +34,8 @@ export INFRABOX_STORAGE_S3_REGION=us-east-1
 export INFRABOX_STORAGE_S3_ENDPOINT=http://minio
 export INFRABOX_STORAGE_S3_PORT=9000
 export INFRABOX_STORAGE_S3_BUCKET=infrabox
-export INFRABOX_STORAGE_S3_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
-export INFRABOX_STORAGE_S3_SECRET_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+export INFRABOX_STORAGE_S3_ACCESS_KEY=dummy
+export INFRABOX_STORAGE_S3_SECRET_KEY=dummy-secret-key
 
 # Azure
 export INFRABOX_STORAGE_AZURE_ENABLED=false

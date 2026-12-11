@@ -1,3 +1,4 @@
+# Dummy credentials and RSA test fixtures below are for local debugging only.
 version: "3.2"
 
 services:
@@ -7,7 +8,7 @@ services:
             dockerfile: ./src/postgres/Dockerfile
         environment:
             - POSTGRES_USER=postgres
-            - POSTGRES_PASSWORD=${INFRABOX_DB_PASSWORD}
+            - POSTGRES_PASSWORD=${INFRABOX_DB_PASSWORD:-dummy}
             - POSTGRES_DB=postgres
             - POSTGRES_HOST_AUTH_METHOD=trust
         volumes:
@@ -19,8 +20,9 @@ services:
         image: minio/minio
         command: server /data
         environment:
-            - MINIO_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
-            - MINIO_SECRET_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+            - MINIO_ACCESS_KEY=dummy
+            # MinIO requires a secret key of at least 8 characters.
+            - MINIO_SECRET_KEY=dummy-secret-key
         ports:
             - "9000:9000"
 
@@ -41,7 +43,7 @@ services:
             - INFRABOX_VERSION=local-dev
             - INFRABOX_DATABASE_HOST=postgres
             - INFRABOX_DATABASE_USER=postgres
-            - INFRABOX_DATABASE_PASSWORD=${INFRABOX_DB_PASSWORD}
+            - INFRABOX_DATABASE_PASSWORD=${INFRABOX_DB_PASSWORD:-dummy}
             - INFRABOX_DATABASE_PORT=5432
             - INFRABOX_DATABASE_DB=postgres
             - INFRABOX_GENERAL_REPORT_ISSUE_URL=https://github.com/SAP/InfraBox/issues
@@ -52,8 +54,8 @@ services:
             - INFRABOX_STORAGE_S3_BUCKET=infrabox
             - INFRABOX_STORAGE_S3_REGION=us-east-1
             - INFRABOX_STORAGE_S3_SECURE=false
-            - INFRABOX_STORAGE_S3_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
-            - INFRABOX_STORAGE_S3_SECRET_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+            - INFRABOX_STORAGE_S3_ACCESS_KEY=dummy
+            - INFRABOX_STORAGE_S3_SECRET_KEY=dummy-secret-key
             - INFRABOX_STORAGE_S3_ENDPOINT=minio
             - INFRABOX_STORAGE_S3_PORT=9000
             - GOOGLE_APPLICATION_CREDENTIALS=
