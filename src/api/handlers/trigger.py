@@ -1,6 +1,7 @@
 import os
 import json
 import datetime
+from urllib.parse import quote
 import requests
 
 from flask_restx import Resource, fields
@@ -8,26 +9,41 @@ from flask import abort, request, g
 
 from pyinfraboxutils.ibflask import OK
 from pyinfraboxutils.ibrestplus import api, response_model
+from pyinfraboxutils.github_app import GitHubAppError, get_github_app
 
 ns = api.namespace('Projects',
                    path='/api/v1/projects/<project_id>',
                    description='Project related operations')
 
-def execute_github_api(url, token):
-    headers = {
-        "Authorization": "token " + token,
-        "User-Agent": "InfraBox"
-    }
+def execute_github_api(owner, repo, resource, token, github_app=None):
+    repository = '%s/%s' % (owner, repo)
+    base_url = github_app.api_url if github_app else os.environ['INFRABOX_GITHUB_API_URL']
+    url = base_url.rstrip('/') + '/repos/%s/%s' % (repository, resource)
 
-    # TODO(ib-steffen): allow custom ca bundles
-    url = os.environ['INFRABOX_GITHUB_API_URL'] + url
-    return requests.get(url, headers=headers, verify=False)
+    for attempt in range(2 if github_app else 1):
+        authorization = ('Bearer ' + github_app.get_token(repository, force=attempt == 1)
+                         if github_app else 'token ' + token)
+        try:
+            result = requests.get(url, headers={
+                'Authorization': authorization,
+                'Accept': 'application/vnd.github+json',
+                'User-Agent': 'InfraBox',
+            }, timeout=10, allow_redirects=False, verify=github_app.verify if github_app else False)
+        except requests.RequestException as exc:
+            abort(502, 'GitHub commit lookup failed (%s)' % type(exc).__name__)
 
-def get_sha_for_branch(owner, repo, branch_or_sha, token):
-    url = '/repos/%s/%s/branches/%s' % (owner, repo, branch_or_sha)
-    result = execute_github_api(url, token)
+        if result.status_code not in (401, 404):
+            break
 
-    if result.status_code != 200:
+    if result.status_code not in (200, 404):
+        abort(502, 'GitHub commit lookup failed (HTTP %s)' % result.status_code)
+    return result
+
+def get_sha_for_branch(owner, repo, branch_or_sha, token, github_app=None):
+    resource = 'branches/' + quote(branch_or_sha, safe='')
+    result = execute_github_api(owner, repo, resource, token, github_app)
+
+    if result.status_code == 404:
         return None
 
     result = result.json()
@@ -38,17 +54,17 @@ def get_sha_for_branch(owner, repo, branch_or_sha, token):
     sha = result['commit']['sha']
     return sha
 
-def get_github_commit(owner, token, repo, branch_or_sha, branch):
+def get_github_commit(owner, token, repo, branch_or_sha, branch, github_app=None):
     # Check if it's a branch
-    sha = get_sha_for_branch(owner, repo, branch_or_sha, token)
+    sha = get_sha_for_branch(owner, repo, branch_or_sha, token, github_app)
 
     if sha:
         branch = branch_or_sha
     else:
         sha = branch_or_sha
 
-    url = '/repos/%s/%s/commits/%s' % (owner, repo, sha)
-    result = execute_github_api(url, token)
+    resource = 'commits/' + quote(sha, safe='')
+    result = execute_github_api(owner, repo, resource, token, github_app)
 
     if result.status_code != 200:
         return abort(404, "sha '%s' not found" % sha)
@@ -117,20 +133,28 @@ def create_github_commit(project_id, repo_id, branch_or_sha, branch):
     github_owner = r[0]
     repo_name = r[1]
 
-    u = g.db.execute_one('''
-        SELECT github_api_token FROM "user" u
-        INNER JOIN collaborator co
-            ON co.user_id = u.id
-            AND co.role = 'Owner'
-        INNER JOIN project p
-            ON co.project_id = p.id
-        INNER JOIN repository r
-            ON r.id = %s
-            AND r.project_id = p.id
-    ''', [repo_id])
-    github_api_token = u[0]
+    try:
+        github_app = get_github_app()
+        github_api_token = None
+        if github_app is None:
+            u = g.db.execute_one('''
+                SELECT github_api_token FROM "user" u
+                INNER JOIN collaborator co
+                    ON co.user_id = u.id
+                    AND co.role = 'Owner'
+                INNER JOIN project p
+                    ON co.project_id = p.id
+                INNER JOIN repository r
+                    ON r.id = %s
+                    AND r.project_id = p.id
+            ''', [repo_id])
+            if not u or not u[0]:
+                abort(502, 'GitHub owner token is not configured')
+            github_api_token = u[0]
 
-    commit = get_github_commit(github_owner, github_api_token, repo_name, branch_or_sha, branch)
+        commit = get_github_commit(github_owner, github_api_token, repo_name, branch_or_sha, branch, github_app)
+    except GitHubAppError:
+        abort(502, 'GitHub App authentication failed')
 
     insert_commit(project_id, repo_id, commit)
     return commit

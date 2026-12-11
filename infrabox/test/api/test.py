@@ -12,6 +12,7 @@ from build_test import BuildTest
 from job_test import JobTest
 from project_test import ProjectTest
 from trigger_test import TriggerTest
+from test_github_trigger import GitHubTriggerTest
 from tokens_test import TokensTest
 from secrets_test import SecretsTest
 from collaborators_test import CollaboratorsTest
@@ -28,6 +29,7 @@ if __name__ == '__main__':
         #unittest.main(testRunner=xmlrunner.XMLTestRunner(output=output))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(ProjectTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TriggerTest))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(GitHubTriggerTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(JobApiTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(GitHubJobAuthTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(BuildTest))
