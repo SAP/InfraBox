@@ -114,6 +114,17 @@ class GitHubApp:
             raise GitHubAppError('Invalid GitHub App token response') from exc
         return token, expires_at
 
+    def get_pull_requests_token(self, repository):
+        """Mint a fresh PR-read token for exactly the registered project repository."""
+        repository = normalize_repository(repository)
+        scope = {'repositories': [repository.split('/')[1]],
+                 'permissions': {'pull_requests': 'read'}}
+        with self._lock:
+            headers = self._app_headers(self._read_credentials(), time.time())
+            installation_id = self._get_installation(repository, headers)
+            token, _ = self._request_token(installation_id, headers, scope)
+            return token
+
     def get_contents_token(self, repository, repositories):
         """Mint a fresh read-only token, never sharing the service token cache."""
         repository = normalize_repository(repository)

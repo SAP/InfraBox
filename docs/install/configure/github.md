@@ -242,3 +242,60 @@ a dependency proxy for longer-running workflows. The runner masks the token in
 its own configuration and build-command logs, but cannot mask arbitrary commands
 inside a container. Avoid printing the URL or Git settings or retaining them in artifacts or image
 layers (including Docker build arguments and committed container environments).
+
+## GitHub App authentication for PR metadata
+
+Jobs that read PR metadata through the GitHub API can bind an existing `$secret`
+reference to a fresh installation token. Grant the App **Pull requests: Read-only**
+and approve that permission on the installation containing the project repository.
+Deploy the updated API before enabling this binding; the existing runner's secret
+environment handling requires no change. Merge the following project entry into
+the existing `github.app.job_auth.projects` map, preserving other project entries:
+
+```yaml
+github:
+    enabled: true
+    app:
+        enabled: true
+        job_auth:
+            enabled: true
+            projects:
+                "062ff5bb-eb83-47f7-8af8-cd32acb1d2a6":
+                    repository: bdh/datahub-app-base
+                    jobs:
+                        - generator/bootstrap
+                    pull_requests_secret: BOT_GITHUB_ACCESS_TOKEN
+                    allow_pull_requests: true
+```
+
+The selected job can keep its existing environment reference:
+
+```json
+"environment": {
+    "BOT_GITHUB_ACCESS_TOKEN": {"$secret": "BOT_GITHUB_ACCESS_TOKEN"}
+}
+```
+
+No stored project secret with this name is required. During job creation the API
+accepts the reference only for the configured GitHub project and full job name,
+including the same retry normalization described above. During bootstrap it
+verifies the registered repository and PR policy, then requests a fresh token
+restricted to that one repository with `pull_requests: read`. It supplies the token
+through the secret environment channel; it is not saved in the database or job
+definition. Multiple environment aliases for the bound secret share that token.
+Without a matching reference, no PR token is issued.
+
+Omit `repositories` for PR-only access. If dependency access is also configured,
+the API issues separate Contents and PR tokens. Selected jobs do not receive the
+owner's API token. The binding takes precedence over a stored secret of the same
+name only for selected jobs; issuance failures never fall back to that stored
+secret. Unlisted projects and jobs keep their existing secret handling and SSH
+checkout. Removing the binding restores normal stored-secret lookup.
+
+`allow_pull_requests: true` permits PR code, including code from forks, to receive
+the scoped token. The App signing key remains in the API and GitHub services.
+Installation tokens expire about one hour after bootstrap and are not refreshed
+while the job runs. Fetch PR metadata early, before lengthy tests or builds.
+Do not print the token or save it in artifacts: arbitrary container output is
+not automatically masked. Validate the target GitHub API request with the App
+token after deployment before treating the affected pipeline as recovered.

@@ -44,6 +44,34 @@ class GitHubAppTest(unittest.TestCase):
         response.json.return_value = data
         return response
 
+    def test_pr_read_token_has_single_repository_scope_and_does_not_share_service_cache(self):
+        self.app.get_token('team/repo')
+        self.http.post.return_value = self.response(
+            201, token='pr-token', expires_at='2026-12-04T01:00:00Z')
+        for _ in range(2):
+            self.assertEqual(self.app.get_pull_requests_token('TEAM/Repo'), 'pr-token')
+            args, kwargs = self.http.post.call_args
+            self.assertEqual(args[0], API + '/app/installations/456/access_tokens')
+            self.assertEqual(kwargs['json'], {'repositories': ['repo'],
+                                             'permissions': {'pull_requests': 'read'}})
+            self.assertFalse(kwargs['allow_redirects'])
+        self.assertEqual(self.http.post.call_count, 3)
+        self.assertEqual(self.http.get.call_count, 3)
+        self.assertEqual(self.app.get_token('team/repo'), 'app-token')
+        self.assertEqual(self.http.post.call_count, 3)
+
+    def test_pr_token_validates_repository_and_propagates_permission_and_transient_errors(self):
+        with self.assertRaisesRegex(GitHubAppError, 'Invalid GitHub repository'):
+            self.app.get_pull_requests_token('team/repo/other')
+        self.http.get.assert_not_called()
+        for status, error in ((403, GitHubAppError), (503, GitHubAppTransientError)):
+            with self.subTest(status=status):
+                self.http.post.return_value = self.response(status, token='never-log-this')
+                with self.assertRaises(error) as caught:
+                    self.app.get_pull_requests_token('team/repo')
+                self.assertNotIn('never-log-this', str(caught.exception))
+                self.assertIn(str(status), str(caught.exception))
+
     def test_jwt_identity_signature_and_installation_token_request(self):
         self.assertEqual(self.app.get_token('team/repo'), 'app-token')
         lookup_args, lookup_kwargs = self.http.get.call_args

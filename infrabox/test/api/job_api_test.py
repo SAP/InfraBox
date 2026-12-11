@@ -5,6 +5,7 @@ import os
 from unittest.mock import Mock, patch
 
 from pyinfraboxutils.github_app import GitHubAppError, GitHubAppTransientError
+from pyinfraboxutils.secrets import encrypt_secret
 from pyinfraboxutils.storage import storage
 from temp_tools import TestClient, TestUtils
 from test_template import ApiTestTemplate
@@ -68,6 +69,109 @@ class JobApiTest(ApiTestTemplate):
                     self.assertEqual(repository['github_contents_token'], 'contents-token')
                     self.assertNotIn('github_api_token', repository)
         app.get_contents_token.assert_called_once_with('velocity/testrepo', ['velocity/dependency'])
+
+    def pr_secret_policy(self, job_name):
+        return {self.project_id: {
+            'repository': 'velocity/testrepo', 'jobs': [job_name],
+            'pull_requests_secret': 'BOT_GITHUB_ACCESS_TOKEN', 'allow_pull_requests': True,
+        }}
+
+    def pr_secret_child(self, name='bootstrap'):
+        return {'jobs': [{
+            'id': '6544af82-1c4f-5bb5-b1da-a54a0ced5e6f', 'type': 'docker',
+            'name': name, 'docker_file': '', 'build_only': False,
+            'resources': {'limits': {'cpu': 1, 'memory': 512}},
+            'environment': {'BOT_GITHUB_ACCESS_TOKEN': {'$secret': 'BOT_GITHUB_ACCESS_TOKEN'}},
+        }]}
+
+    def configure_pr_secret_project(self):
+        TestClient.execute("UPDATE project SET type = 'github' WHERE id = %s", [self.project_id])
+        TestClient.execute("UPDATE repository SET github_owner = 'velocity' WHERE id = %s", [self.repo_id])
+        TestClient.execute('UPDATE commit SET pull_request_id = %s WHERE id = %s',
+                           ['7544af82-1c4f-5bb5-b1da-a54a0ced5e6f', self.sha])
+
+    def test_pr_secret_generated_job_creation_and_bootstrap(self):
+        self.configure_pr_secret_project()
+        # Both generated children (including retries) and top-level jobs use full names.
+        for parent, policy_name, expected_name in (
+                ('generator.2', 'generator/bootstrap', 'generator.2/bootstrap'),
+                ('Create Jobs', 'bootstrap', 'bootstrap')):
+            with self.subTest(parent=parent):
+                TestClient.execute('UPDATE job SET name = %s WHERE id = %s', [parent, self.job_id])
+                payload = self.pr_secret_child()
+                child_id = payload['jobs'][0]['id']
+                policy = self.pr_secret_policy(policy_name)
+                app = Mock()
+                app.get_pull_requests_token.return_value = 'fresh-pr-token'
+                with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(policy)}), \
+                        patch('pyinfraboxutils.github_job_auth.get_github_app', return_value=app):
+                    response = TestClient.app.post('/api/job/create_jobs', json=payload, headers=self.job_headers)
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    app.get_pull_requests_token.assert_not_called()
+                    row = TestClient.execute_one('SELECT name, env_var_ref, definition FROM job WHERE id = %s',
+                                                 [child_id])
+                    self.assertEqual(row['name'], expected_name)
+                    self.assertEqual(row['env_var_ref'], {'BOT_GITHUB_ACCESS_TOKEN': 'BOT_GITHUB_ACCESS_TOKEN'})
+                    response = TestClient.app.get('/api/job/job', headers=TestClient.get_job_authorization(child_id))
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    data = response.get_json()
+                    self.assertEqual(data['secrets'], {'BOT_GITHUB_ACCESS_TOKEN': 'fresh-pr-token'})
+                    self.assertTrue(data['build']['is_pull_request'])
+                    self.assertNotIn('github_api_token', data['repository'])
+                    self.assertNotIn('github_contents_token', data['repository'])
+                    app.get_pull_requests_token.assert_called_once_with('velocity/testrepo')
+                    app.get_contents_token.assert_not_called()
+                    self.assertNotIn('fresh-pr-token', json.dumps(row['definition']))
+                    self.assertEqual(TestClient.execute_one('SELECT count(*) FROM secret')[0], 0)
+                TestClient.execute('DELETE FROM job WHERE id = %s', [child_id])
+
+    def test_pr_secret_missing_reference_requires_exact_project_job_and_github_type(self):
+        self.configure_pr_secret_project()
+        selected = self.pr_secret_policy(self.job_name + '/bootstrap')
+        for projects, project_type, child_name in (
+                ({}, 'github', 'bootstrap'),
+                ({self.project_id_github: selected[self.project_id]}, 'github', 'bootstrap'),
+                (selected, 'github', 'other'),
+                (selected, 'upload', 'bootstrap')):
+            with self.subTest(projects=projects, project_type=project_type, child_name=child_name), \
+                    patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(projects)}), \
+                    patch('pyinfraboxutils.github_job_auth.get_github_app') as get_app:
+                TestClient.execute('UPDATE project SET type = %s WHERE id = %s', [project_type, self.project_id])
+                response = TestClient.app.post('/api/job/create_jobs', json=self.pr_secret_child(child_name),
+                                               headers=self.job_headers)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("Secret 'BOT_GITHUB_ACCESS_TOKEN' not found", response.get_json()['message'])
+                get_app.assert_not_called()
+
+    def test_pr_secret_binding_overrides_stored_secret_only_for_selected_jobs(self):
+        self.configure_pr_secret_project()
+        TestClient.execute('UPDATE job SET env_var_ref = %s WHERE id = %s',
+                           [json.dumps({'BOT_GITHUB_ACCESS_TOKEN': 'BOT_GITHUB_ACCESS_TOKEN'}), self.job_id])
+        TestClient.execute('INSERT INTO secret (project_id, name, value) VALUES (%s, %s, %s)',
+                           [self.project_id, 'BOT_GITHUB_ACCESS_TOKEN', encrypt_secret('existing-secret')])
+        policy = self.pr_secret_policy(self.job_name)
+        for projects, expected in (({}, 'existing-secret'), (policy, 'fresh-pr-token')):
+            with self.subTest(selected=bool(projects)), \
+                    patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(projects)}), \
+                    patch('pyinfraboxutils.github_job_auth.get_github_app') as get_app:
+                get_app.return_value.get_pull_requests_token.return_value = 'fresh-pr-token'
+                response = TestClient.app.get('/api/job/job', headers=self.job_headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()['secrets']['BOT_GITHUB_ACCESS_TOKEN'], expected)
+                if not projects:
+                    get_app.assert_not_called()
+        with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(policy)}), \
+                patch('pyinfraboxutils.github_job_auth.get_github_app') as get_app:
+            for error, status in ((GitHubAppError('denied'), 400), (GitHubAppTransientError('unavailable'), 503)):
+                get_app.return_value.get_pull_requests_token.side_effect = error
+                response = TestClient.app.get('/api/job/job', headers=self.job_headers)
+                self.assertEqual(response.status_code, status)
+                self.assertNotIn('existing-secret', response.get_data(as_text=True))
+                self.assertNotIn('fresh-pr-token', response.get_data(as_text=True))
+        # Opting out restores the existing reference; no stored value was changed.
+        with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': '{}'}):
+            response = TestClient.app.get('/api/job/job', headers=self.job_headers)
+            self.assertEqual(response.get_json()['secrets']['BOT_GITHUB_ACCESS_TOKEN'], 'existing-secret')
 
     def test_source(self):
         data = {"data": "dummy_data"}
