@@ -1,5 +1,6 @@
 #!/bin/bash -e
 
+# Dummy credentials below are for local debugging only.
 # K3s must be already running and kubectl configured
 
 ROOT_URL='192-168-232-130.nip.io'
@@ -19,7 +20,7 @@ _installPostgres() {
     echo "## Install postgres"
 	helm install -n postgres stable/postgresql \
         --version 1.0.0 \
-		--set imageTag=9.6.2,postgresPassword=postgres,probes.readiness.periodSeconds=5 \
+		--set imageTag=9.6.2,postgresPassword=dummy,probes.readiness.periodSeconds=5 \
 		--wait \
         --namespace infrabox-system
 }
@@ -28,6 +29,7 @@ _installMinio() {
     echo "## Install minio"
     helm install \
         --set serviceType=ClusterIP,replicas=1,persistence.enabled=false \
+        --set accessKey=dummy,secretKey=dummy-secret-key \
         -n infrabox-minio \
         --namespace infrabox-system \
         --wait \
@@ -68,7 +70,7 @@ _installInfrabox() {
 port: 30443
 admin:
   email: admin@admin.com
-  password: Admin123!
+  password: dummy
   private_key: $(base64 -w 0 /tmp/id_rsa)
   public_key: $(base64 -w 0 /tmp/id_rsa.pem)
 general:
@@ -78,7 +80,7 @@ database:
     db: postgres
     enabled: true
     host: postgres-postgresql.infrabox-system
-    password: postgres
+    password: dummy
     username: postgres
 host: $ROOT_URL
 image:
@@ -86,13 +88,13 @@ image:
   tag: latest
 storage:
   s3:
-    access_key_id: AKIAIOSFODNN7EXAMPLE
+    access_key_id: dummy
     bucket: infrabox
     enabled: true
     endpoint: infrabox-minio.infrabox-system
     port: '9000'
     region: us-east-1
-    secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+    secret_access_key: dummy-secret-key
     secure: false
 job:
     docker_daemon_config: |-
