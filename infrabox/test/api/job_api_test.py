@@ -1,7 +1,8 @@
 from os import getcwd, stat, remove
 
 import json
-from unittest.mock import patch
+import os
+from unittest.mock import Mock, patch
 
 from pyinfraboxutils.github_app import GitHubAppError, GitHubAppTransientError
 from pyinfraboxutils.storage import storage
@@ -37,6 +38,36 @@ class JobApiTest(ApiTestTemplate):
                 response = TestClient.app.get('/' + self.url_ns + '/job', headers=self.job_headers)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.get_json()['job']['id'], self.job_id)
+
+    def test_github_app_auth_uses_stored_repository_owner_and_short_name(self):
+        TestClient.execute("UPDATE project SET type = 'github' WHERE id = %s", [self.project_id])
+        TestClient.execute('UPDATE job SET name = %s WHERE id = %s',
+                           [self.job_name + '.1', self.job_id])
+        policy = {self.project_id: {
+            'repository': 'velocity/testrepo',
+            'jobs': [self.job_name],
+            'repositories': ['velocity/dependency'],
+        }}
+        app = Mock()
+        app.get_contents_token.return_value = 'contents-token'
+        with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(policy)}), \
+                patch('pyinfraboxutils.github_job_auth.get_github_app', return_value=app) as get_app:
+            for github_owner, status in ((None, 400), ('different', 400), ('velocity', 200)):
+                with self.subTest(github_owner=github_owner):
+                    TestClient.execute('UPDATE repository SET github_owner = %s WHERE id = %s',
+                                       [github_owner, self.repo_id])
+                    response = TestClient.app.get('/' + self.url_ns + '/job', headers=self.job_headers)
+                    self.assertEqual(response.status_code, status)
+                    if status != 200:
+                        get_app.assert_not_called()
+                        continue
+                    repository = response.get_json()['repository']
+                    self.assertEqual(repository['name'], 'testrepo')
+                    self.assertEqual(repository['owner'], self.author_name)
+                    self.assertEqual(repository['github_owner'], 'velocity')
+                    self.assertEqual(repository['github_contents_token'], 'contents-token')
+                    self.assertNotIn('github_api_token', repository)
+        app.get_contents_token.assert_called_once_with('velocity/testrepo', ['velocity/dependency'])
 
     def test_source(self):
         data = {"data": "dummy_data"}
