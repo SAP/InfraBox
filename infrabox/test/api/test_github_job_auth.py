@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from pyinfraboxutils.github_app import GitHubAppError
-from pyinfraboxutils.github_job_auth import configure_github_job_auth
+from pyinfraboxutils.github_job_auth import configure_github_job_auth, is_github_app_secret
 
 
 class GitHubJobAuthTest(unittest.TestCase):
@@ -26,11 +26,113 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.get_app = app.start()
         self.addCleanup(app.stop)
 
-    def configure(self, projects=None):
+    def configure(self, projects=None, refs=None):
         if projects is None:
             projects = {'project-id': self.policy}
         with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps(projects)}):
-            configure_github_job_auth(self.data)
+            configure_github_job_auth(self.data, refs)
+
+    def enable_pr_secret(self):
+        self.policy.pop('repositories')
+        self.policy.update(pull_requests_secret='BOT_GITHUB_ACCESS_TOKEN', allow_pull_requests=True)
+        self.data['secrets'] = {'OTHER_SECRET': 'existing'}
+        self.data['build']['is_pull_request'] = True
+        self.app.get_pull_requests_token.return_value = 'pr-read-token'
+        return {'PR_TOKEN': 'BOT_GITHUB_ACCESS_TOKEN', 'OTHER_SECRET': 'stored-secret'}
+
+    def test_pr_secret_is_bound_to_exact_project_job_and_reference(self):
+        self.enable_pr_secret()
+        with patch.dict(os.environ, {'INFRABOX_GITHUB_APP_JOB_AUTH_PROJECTS': json.dumps({
+                'project-id': self.policy})}):
+            for project in ('project-id', 'another-project'):
+                for job in ('g/validation/mod', 'g.1/validation/mod.2', 'mod',
+                            'g/validation/mod/child', 'other/validation/mod'):
+                    for secret in ('BOT_GITHUB_ACCESS_TOKEN', 'OTHER_SECRET'):
+                        with self.subTest(project=project, job=job, secret=secret):
+                            self.assertEqual(is_github_app_secret(project, job, secret),
+                                             project == 'project-id' and job in (
+                                                 'g/validation/mod', 'g.1/validation/mod.2')
+                                             and secret == 'BOT_GITHUB_ACCESS_TOKEN')
+        self.get_app.assert_not_called()
+
+    def test_pr_only_policy_uses_secret_channel_and_does_not_mint_contents_token(self):
+        refs = self.enable_pr_secret()
+        self.data['job']['name'] = 'g.1/validation/mod.2'
+        refs['SECOND_TOKEN'] = 'BOT_GITHUB_ACCESS_TOKEN'
+        self.configure(refs=refs)
+        self.assertEqual(self.data['secrets'], {'OTHER_SECRET': 'existing',
+                                              'PR_TOKEN': 'pr-read-token',
+                                              'SECOND_TOKEN': 'pr-read-token'})
+        self.assertEqual(self.data['repository'], self.repository)
+        self.assertNotIn('pr-read-token', repr(self.data['env_vars']))
+        self.app.get_pull_requests_token.assert_called_once_with('velocity/vflow')
+        self.app.get_contents_token.assert_not_called()
+        self.app.get_contents_tokens.assert_not_called()
+
+    def test_pr_secret_is_only_minted_when_referenced(self):
+        self.enable_pr_secret()
+        self.configure(refs={'OTHER_SECRET': 'stored-secret'})
+        self.get_app.assert_not_called()
+        self.assertEqual(self.data['secrets'], {'OTHER_SECRET': 'existing'})
+
+    def test_unselected_projects_jobs_and_uploads_keep_existing_secrets(self):
+        refs = self.enable_pr_secret()
+        for section, field, value in (('project', 'id', 'another-project'),
+                                      ('project', 'type', 'upload'),
+                                      ('job', 'name', 'another/job')):
+            with self.subTest(section=section, field=field), patch.dict(
+                    self.data[section], {field: value}):
+                original = copy.deepcopy(self.data)
+                self.configure(refs=refs)
+                self.assertEqual(self.data, original)
+        self.get_app.assert_not_called()
+
+    def test_pr_secret_denial_unknown_build_and_disabled_app_fail_closed(self):
+        refs = self.enable_pr_secret()
+        for build in ({'is_pull_request': True}, {}, {'is_pull_request': 'false'}):
+            with self.subTest(build=build):
+                self.policy['allow_pull_requests'] = False
+                self.data['build'] = build
+                with self.assertRaisesRegex(GitHubAppError, 'not allowed'):
+                    self.configure(refs=refs)
+        self.get_app.assert_not_called()
+        self.data['build'] = {'is_pull_request': False}
+        self.get_app.return_value = None
+        with self.assertRaisesRegex(GitHubAppError, 'enabled App'):
+            self.configure(refs=refs)
+        self.assertNotIn('PR_TOKEN', self.data['secrets'])
+        self.assertNotIn('github_api_token', self.data['repository'])
+
+    def test_pr_secret_repository_mismatch_and_issuance_failure_do_not_fall_back(self):
+        refs = self.enable_pr_secret()
+        self.policy['repository'] = 'another/repository'
+        with self.assertRaisesRegex(GitHubAppError, 'does not match'):
+            self.configure(refs=refs)
+        self.get_app.assert_not_called()
+        self.policy['repository'] = 'velocity/vflow'
+        self.app.get_pull_requests_token.side_effect = GitHubAppError('HTTP 403')
+        with self.assertRaisesRegex(GitHubAppError, 'HTTP 403'):
+            self.configure(refs=refs)
+        self.assertNotIn('PR_TOKEN', self.data['secrets'])
+        self.assertNotIn('github_api_token', self.data['repository'])
+
+    def test_contents_and_pr_permissions_use_separate_tokens(self):
+        refs = self.enable_pr_secret()
+        self.policy['repositories'] = ['velocity/roger']
+        self.configure(refs=refs)
+        self.app.get_contents_token.assert_called_once_with('velocity/vflow', ['velocity/roger'])
+        self.app.get_pull_requests_token.assert_called_once_with('velocity/vflow')
+        self.assertEqual(self.data['repository']['github_contents_token'], 'contents-token')
+        self.assertEqual(self.data['secrets']['PR_TOKEN'], 'pr-read-token')
+
+    def test_invalid_pr_secret_configuration_fails_before_signing(self):
+        self.enable_pr_secret()
+        for value in ('', ' ', True, ['secret'], {'secret': 'name'}):
+            with self.subTest(value=value):
+                self.policy['pull_requests_secret'] = value
+                with self.assertRaisesRegex(GitHubAppError, 'nonempty name'):
+                    self.configure()
+        self.get_app.assert_not_called()
 
     def test_unconfigured_project_is_unchanged(self):
         original = copy.deepcopy(self.data)

@@ -62,7 +62,11 @@ class GitHubAppCredentialsTest(unittest.TestCase):
     def test_job_auth_mounts_key_only_in_api_and_github_services(self):
         projects = {'project-id': {'repository': 'velocity/vflow', 'repositories': ['velocity/roger'],
                                    'jobs': ['g/validation/mod'],
-                                   'allow_pull_requests': False}}
+                                   'allow_pull_requests': False},
+                    'pr-project-id': {'repository': 'bdh/datahub-app-base',
+                                      'jobs': ['generator/bootstrap'],
+                                      'pull_requests_secret': 'BOT_GITHUB_ACCESS_TOKEN',
+                                      'allow_pull_requests': True}}
         result = self.render(job_auth={'enabled': True, 'projects': projects})
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = [d for d in yaml.safe_load_all(result.stdout) if d]

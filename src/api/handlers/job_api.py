@@ -32,7 +32,7 @@ from pyinfraboxutils.secrets import decrypt_secret
 from pyinfraboxutils import get_root_url
 from pyinfraboxutils.request_diagnostics import request_stage, trace_call, trace_stage
 from pyinfraboxutils.github_app import GitHubAppError, GitHubAppTransientError
-from pyinfraboxutils.github_job_auth import configure_github_job_auth
+from pyinfraboxutils.github_job_auth import configure_github_job_auth, is_github_app_secret
 
 logger = get_logger(__name__)
 
@@ -669,8 +669,11 @@ class Job(Resource):
                 except UnicodeEncodeError:
                     data['env_vars'][name] = value.encode('utf-8')
 
-        if env_var_refs:
-            for name, value in env_var_refs.items():
+        try:
+            for name, value in (env_var_refs or {}).items():
+                if data['project']['type'] == 'github' and is_github_app_secret(
+                        data['project']['id'], data['job']['name'], value):
+                    continue
                 secret = get_secret(value)
 
                 if secret is None:
@@ -678,9 +681,8 @@ class Job(Resource):
 
                 data['secrets'][name] = secret
 
-        # Mint dependency credentials after slow secret retrieval to preserve their TTL.
-        try:
-            configure_github_job_auth(data)
+            # Mint App credentials after slow secret retrieval to preserve their TTL.
+            configure_github_job_auth(data, env_var_refs)
         except GitHubAppTransientError as exc:
             abort(503, str(exc))
         except GitHubAppError as exc:
@@ -1058,17 +1060,20 @@ class CreateJobs(Resource):
 
         # Get some project info
         result = g.db.execute_one("""
-            SELECT b.build_number, j.project_id FROM collaborator co
+            SELECT b.build_number, j.project_id, p.type FROM collaborator co
             INNER JOIN job j
                 ON j.project_id = co.project_id
                 AND co.role = 'Owner'
                 AND j.id = %s
             INNER JOIN build b
                 ON b.id = j.build_id
+            INNER JOIN project p
+                ON p.id = j.project_id
         """, [parent_job_id])
 
         build_number = result[0]
         project_id = result[1]
+        project_type = result[2]
 
         # name->id mapping
         jobname_id = {}
@@ -1129,7 +1134,16 @@ class CreateJobs(Resource):
                             """, [env_var_ref_name, project_id])
 
                             if not result:
-                                abort(400, "Secret '%s' not found" % env_var_ref_name)
+                                full_name = job['name']
+                                if g.token['job']['name'] != 'Create Jobs':
+                                    full_name = g.token['job']['name'] + '/' + full_name
+                                try:
+                                    app_secret = project_type == 'github' and is_github_app_secret(
+                                        project_id, full_name, env_var_ref_name)
+                                except GitHubAppError as exc:
+                                    abort(400, str(exc))
+                                if not app_secret:
+                                    abort(400, "Secret '%s' not found" % env_var_ref_name)
 
                             if not job['env_var_refs']:
                                 job['env_var_refs'] = {}
