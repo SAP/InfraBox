@@ -24,6 +24,7 @@ from infrabox_job.stats import StatsCollector
 from infrabox_job.process import ApiConsole, Failure, Error
 from infrabox_job.job import Job
 from infrabox_job.git_ssh import github_ssh_url, git_environment, configure_submodule_urls
+from infrabox_job.github_credentials import github_app_git_config
 from infrabox_job import find_infrabox_file
 
 from pyinfraboxutils.testresult import Parser as TestresultParser
@@ -37,7 +38,7 @@ logger = get_logger('scheduler')
 ERR_EXIT_FAILURE = 1
 ERR_EXIT_ERROR = 2
 
-BUILD_ARGS = ('GITHUB_OAUTH_TOKEN', 'GITHUB_BASE_URL', 'INFRABOX_CRONJOB')
+BUILD_ARGS = ('GITHUB_OAUTH_TOKEN', 'GITHUB_BASE_URL', 'GIT_CONFIG_PARAMETERS', 'INFRABOX_CRONJOB')
 
 def makedirs(path):
     os.makedirs(path)
@@ -300,6 +301,13 @@ class RunJob(Job):
         if os.environ.get('INFRABOX_GITHUB_ENABLED') == "false":
             self.console.collect("Github not enabled", show=True)
             return
+        contents_tokens = self.repository.get('github_contents_tokens')
+        if contents_tokens:
+            self.environment['GIT_CONFIG_PARAMETERS'] = github_app_git_config(
+                self.github_host, contents_tokens, self.environment.get('GIT_CONFIG_PARAMETERS', ''))
+            self.environment['GITHUB_BASE_URL'] = 'https://' + self.github_host
+            self.console.collect('GitHub App dependency credentials configured', show=True)
+            return
         contents_token = self.repository.get('github_contents_token')
         if contents_token:
             self.environment['GITHUB_BASE_URL'] = "https://x-access-token:%s@%s" % (
@@ -322,6 +330,12 @@ class RunJob(Job):
             self.environment['GITHUB_OAUTH_TOKEN'] = token
 
         self.environment['GITHUB_BASE_URL'] = github_url
+
+    def github_credential_masks(self):
+        return [self.repository.get('github_contents_token'),
+                self.repository.get('github_api_token'),
+                self.environment.get('GITHUB_OAUTH_TOKEN')] + list(
+                    self.repository.get('github_contents_tokens', {}).values())
 
     def main(self):
         self.load_data()
@@ -721,7 +735,10 @@ class RunJob(Job):
                 build['args'] += ['INFRABOX_BUILD_NUMBER=%s' % self.build['build_number']]
                 for arg in BUILD_ARGS:
                     if self.environment.get(arg, None):
-                        build['args'] += ['%s=%s' % (arg, self.environment[arg])]
+                        # Compose would interpolate the helper's shell variables
+                        # if its value were embedded in the generated file.
+                        build['args'] += [arg if arg == 'GIT_CONFIG_PARAMETERS'
+                                          else '%s=%s' % (arg, self.environment[arg])]
 
 
         with open(compose_file_new, "w+") as out:
@@ -758,9 +775,7 @@ class RunJob(Job):
                 cmds.append('--parallel')
 
             c.execute_mask(cmds, show=True, env=self.environment,
-                           mask=[self.repository.get('github_contents_token'),
-                                 self.repository.get('github_api_token'),
-                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
+                           mask=self.github_credential_masks())
 
             c.header("Run docker-compose", show=True)
 
@@ -1015,9 +1030,7 @@ class RunJob(Job):
                 os.environ['DOCKER_BUILDKIT'] = '1'
 
             c.execute_mask(cmd, cwd=cwd, show=True,
-                           mask=[self.repository.get('github_contents_token'),
-                                 self.repository.get('github_api_token'),
-                                 self.environment.get('GITHUB_OAUTH_TOKEN')])
+                           mask=self.github_credential_masks())
             self.cache_docker_image(image_name, cache_image)
 
         except Exception as e:
@@ -1226,7 +1239,7 @@ class RunJob(Job):
         # Never propagate bootstrap credentials into generated job metadata.
         if repo is not None:
             repo = {key: value for key, value in repo.items()
-                    if key not in ('github_api_token', 'github_contents_token')}
+                    if key not in ('github_api_token', 'github_contents_token', 'github_contents_tokens')}
 
         jobs = []
         for job in data['jobs']:
@@ -1240,6 +1253,7 @@ class RunJob(Job):
             if job['repo'] is not None:
                 job['repo'].pop('github_api_token', None)
                 job['repo'].pop('github_contents_token', None)
+                job['repo'].pop('github_contents_tokens', None)
 
             job['infrabox_context'] = os.path.normpath(infrabox_context)
 

@@ -44,6 +44,32 @@ class GitHubJobAuthTest(unittest.TestCase):
                          {'name': 'velocity/vflow', 'github_contents_token': 'contents-token'})
         self.assertNotIn('contents-token', repr(self.data['env_vars']))
 
+    def test_cross_owner_pr_retry_receives_repository_map_only(self):
+        self.policy.update(repositories=['velocity/roger', 'd040180/bus'], allow_pull_requests=True)
+        self.data['build']['is_pull_request'] = True
+        self.data['job']['name'] = 'g/validation/mod.2'
+        tokens = {'velocity/roger': 'velocity-token', 'd040180/bus': 'personal-token'}
+        self.app.get_contents_tokens.return_value = tokens
+        self.configure()
+        self.assertEqual(self.data['repository'],
+                         {'name': 'velocity/vflow', 'github_contents_tokens': tokens})
+        self.app.get_contents_tokens.assert_called_once_with(self.policy['repositories'])
+        self.app.get_contents_token.assert_not_called()
+
+    def test_cross_owner_pr_denial_and_failed_mint_never_fall_back(self):
+        self.policy['repositories'] = ['velocity/roger', 'd040180/bus']
+        self.data['build']['is_pull_request'] = True
+        self.configure()
+        self.get_app.assert_not_called()
+        self.assertEqual(self.data['repository'], {'name': 'velocity/vflow'})
+        self.policy['allow_pull_requests'] = True
+        self.data['repository']['github_api_token'] = 'owner-token'
+        self.app.get_contents_tokens.side_effect = GitHubAppError('HTTP 403')
+        with self.assertRaises(GitHubAppError):
+            self.configure()
+        self.assertEqual(self.data['repository'], {'name': 'velocity/vflow'})
+        self.app.get_contents_token.assert_not_called()
+
     def test_unselected_jobs_are_unchanged_even_with_spoofed_environment(self):
         self.data['env_vars']['INFRABOX_JOB_NAME'] = 'g/validation/mod'
         for name in ('g/bgu-generator', 'g/bgu-generator.1', 'mod', 'other/validation/mod',

@@ -46,4 +46,10 @@ def configure_github_job_auth(data):
     app = get_github_app()
     if app is None:
         raise GitHubAppError('GitHub App job authentication requires an enabled App')
-    repository['github_contents_token'] = app.get_contents_token(name, policy.get('repositories'))
+    repositories = policy.get('repositories')
+    if isinstance(repositories, list) and any(
+            normalize_repository(repo).split('/')[0] != name.split('/')[0]
+            for repo in repositories):
+        repository['github_contents_tokens'] = app.get_contents_tokens(repositories)
+    else:
+        repository['github_contents_token'] = app.get_contents_token(name, repositories)
