@@ -1,14 +1,14 @@
 INSERT INTO cluster (name, active, labels, root_url, nodes, cpu_capacity, memory_capacity)
 VALUES ('master', true, '{master,default}', 'http://localhost:8090', 1, 10, 10000);
 
--- Default admin user: admin@local.dev / admin123
+-- Default admin user: admin@local.dev / dummy (for local debugging only)
 INSERT INTO "user" (username, email, password, role)
-VALUES ('admin', 'admin@local.dev', '$2b$12$QxG47fCe3dqJQCjx6Z5vy./jM7/o8cZFeudhTTfcoII0IE0PmY10m', 'admin');
+VALUES ('admin', 'admin@local.dev', '$2b$12$dKewnsW/ti2Dvg8lMuwbqeUes0bY4dKvsS0MksC9rXCGwd/9LWWtu', 'admin');
 
--- Regular users: password123
+-- Regular users: dummy password (for local debugging only)
 INSERT INTO "user" (id, username, email, password, role) VALUES
-  ('aaaaaaaa-0001-0001-0001-aaaaaaaaaaaa', 'alice', 'alice@local.dev', '$2b$12$oi46ZRkcmGP4A8klhxe0reHN0FBn8.N7dupNhcjP.2S6nZjlpauzq', 'user'),
-  ('aaaaaaaa-0002-0002-0002-aaaaaaaaaaaa', 'bob',   'bob@local.dev',   '$2b$12$oi46ZRkcmGP4A8klhxe0reHN0FBn8.N7dupNhcjP.2S6nZjlpauzq', 'user');
+  ('aaaaaaaa-0001-0001-0001-aaaaaaaaaaaa', 'alice', 'alice@local.dev', '$2b$12$dKewnsW/ti2Dvg8lMuwbqeUes0bY4dKvsS0MksC9rXCGwd/9LWWtu', 'user'),
+  ('aaaaaaaa-0002-0002-0002-aaaaaaaaaaaa', 'bob',   'bob@local.dev',   '$2b$12$dKewnsW/ti2Dvg8lMuwbqeUes0bY4dKvsS0MksC9rXCGwd/9LWWtu', 'user');
 
 -- Sample projects
 INSERT INTO project (id, name, type) VALUES
