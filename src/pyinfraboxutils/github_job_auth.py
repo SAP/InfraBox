@@ -35,7 +35,9 @@ def configure_github_job_auth(data):
 
     repository = data['repository']
     repository.pop('github_api_token', None)
-    name = normalize_repository(repository['name'])
+    # name is the short repository name; owner is the InfraBox project owner.
+    name = normalize_repository('{}/{}'.format(repository.get('github_owner') or '',
+                                               repository.get('name') or ''))
     if name != normalize_repository(policy.get('repository')):
         raise GitHubAppError('GitHub App job authentication repository does not match project')
     is_pull_request = data['build'].get('is_pull_request')

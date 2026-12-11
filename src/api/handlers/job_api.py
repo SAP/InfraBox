@@ -289,7 +289,7 @@ class Job(Resource):
         if data['project']['type'] == 'github' or data['project']['type'] == 'gerrit':
             r = trace_call('repository_query', g.db.execute_one, '''
                 SELECT
-                    r.clone_url, r.name, r.private
+                    r.clone_url, r.name, r.private, r.github_owner
                 FROM repository r
                 WHERE r.project_id = %s
             ''', [data['project']['id']])
@@ -297,6 +297,7 @@ class Job(Resource):
             data['repository']['clone_url'] = r[0]
             data['repository']['name'] = r[1]
             data['repository']['private'] = r[2]
+            data['repository']['github_owner'] = r[3]
 
             # A regular commit
             r = trace_call('commit_query', g.db.execute_one, '''

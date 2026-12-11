@@ -10,9 +10,10 @@ from pyinfraboxutils.github_job_auth import configure_github_job_auth
 
 class GitHubJobAuthTest(unittest.TestCase):
     def setUp(self):
+        self.repository = {'name': 'vflow', 'github_owner': 'velocity', 'owner': 'project-owner'}
         self.data = {
             'project': {'type': 'github', 'id': 'project-id'},
-            'repository': {'name': 'velocity/vflow', 'github_api_token': 'owner-token'},
+            'repository': dict(self.repository, github_api_token='owner-token'),
             'build': {'is_pull_request': False},
             'job': {'name': 'g/validation/mod', 'repo': {'name': 'untrusted/repo'}},
             'env_vars': {'INFRABOX_GITHUB_PULL_REQUEST': 'false'},
@@ -41,7 +42,7 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.configure()
         self.app.get_contents_token.assert_called_once_with('velocity/vflow', ['velocity/roger'])
         self.assertEqual(self.data['repository'],
-                         {'name': 'velocity/vflow', 'github_contents_token': 'contents-token'})
+                         dict(self.repository, github_contents_token='contents-token'))
         self.assertNotIn('contents-token', repr(self.data['env_vars']))
 
     def test_cross_owner_pr_retry_receives_repository_map_only(self):
@@ -52,7 +53,7 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.app.get_contents_tokens.return_value = tokens
         self.configure()
         self.assertEqual(self.data['repository'],
-                         {'name': 'velocity/vflow', 'github_contents_tokens': tokens})
+                         dict(self.repository, github_contents_tokens=tokens))
         self.app.get_contents_tokens.assert_called_once_with(self.policy['repositories'])
         self.app.get_contents_token.assert_not_called()
 
@@ -61,13 +62,13 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.data['build']['is_pull_request'] = True
         self.configure()
         self.get_app.assert_not_called()
-        self.assertEqual(self.data['repository'], {'name': 'velocity/vflow'})
+        self.assertEqual(self.data['repository'], self.repository)
         self.policy['allow_pull_requests'] = True
         self.data['repository']['github_api_token'] = 'owner-token'
         self.app.get_contents_tokens.side_effect = GitHubAppError('HTTP 403')
         with self.assertRaises(GitHubAppError):
             self.configure()
-        self.assertEqual(self.data['repository'], {'name': 'velocity/vflow'})
+        self.assertEqual(self.data['repository'], self.repository)
         self.app.get_contents_token.assert_not_called()
 
     def test_unselected_jobs_are_unchanged_even_with_spoofed_environment(self):
@@ -106,7 +107,7 @@ class GitHubJobAuthTest(unittest.TestCase):
         for permission in (None, False, 'true', True):
             with self.subTest(permission=permission):
                 self.data['build']['is_pull_request'] = True
-                self.data['repository'] = {'name': 'velocity/vflow', 'github_api_token': 'owner-token'}
+                self.data['repository'] = dict(self.repository, github_api_token='owner-token')
                 self.policy['allow_pull_requests'] = permission
                 self.app.reset_mock()
                 self.configure()
@@ -124,8 +125,29 @@ class GitHubJobAuthTest(unittest.TestCase):
         self.assertNotIn('github_api_token', self.data['repository'])
 
     def test_project_repository_mismatch_fails_before_signing(self):
-        self.data['repository']['name'] = 'velocity/different'
-        with self.assertRaisesRegex(GitHubAppError, 'does not match'):
+        for field in ('name', 'github_owner'):
+            with self.subTest(field=field):
+                self.data['repository'] = dict(self.repository, github_api_token='owner-token')
+                self.data['repository'][field] = 'different'
+                # The InfraBox project owner and job definition are not repository identities.
+                self.data['repository']['owner'] = 'velocity'
+                self.data['job']['repo'] = {'name': 'velocity/vflow'}
+                with self.assertRaisesRegex(GitHubAppError, 'does not match'):
+                    self.configure()
+                self.assertNotIn('github_api_token', self.data['repository'])
+        self.get_app.assert_not_called()
+
+    def test_missing_or_invalid_repository_identity_fails_before_signing(self):
+        for field in ('name', 'github_owner'):
+            for value in (None, '', ' ', 'velocity/vflow', '..'):
+                with self.subTest(field=field, value=value):
+                    self.data['repository'] = dict(self.repository, github_api_token='owner-token')
+                    self.data['repository'][field] = value
+                    with self.assertRaisesRegex(GitHubAppError, 'Invalid GitHub repository'):
+                        self.configure()
+                    self.assertNotIn('github_api_token', self.data['repository'])
+        self.data['repository'] = {'name': 'vflow', 'owner': 'velocity'}
+        with self.assertRaisesRegex(GitHubAppError, 'Invalid GitHub repository'):
             self.configure()
         self.get_app.assert_not_called()
 

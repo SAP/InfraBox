@@ -275,7 +275,8 @@ class CloneAuthTest(unittest.TestCase):
                 with self.subTest(name=name, explicit=explicit):
                     data = {'job': {'id': 'test-job', 'name': name},
                             'project': {'type': 'github', 'id': 'project-id'},
-                            'repository': {'name': 'velocity/vflow', 'github_api_token': 'owner-token'},
+                            'repository': {'name': 'vflow', 'github_owner': 'velocity',
+                                           'github_api_token': 'owner-token'},
                             'build': {'is_pull_request': False}, 'commit': {},
                             'dependencies': [], 'parents': [], 'env_vars': {}, 'secrets': {},
                             'registries': [], 'deployments': []}
@@ -316,7 +317,8 @@ class CloneAuthTest(unittest.TestCase):
                                  'repositories': list(tokens), 'allow_pull_requests': True}}
         data = {'job': {'id': 'test-job', 'name': 'g/validation/mod.2', 'definition': {}},
                 'project': {'type': 'github', 'id': 'project-id'},
-                'repository': {'name': 'velocity/vflow', 'github_api_token': 'owner-token'},
+                'repository': {'name': 'vflow', 'github_owner': 'velocity',
+                               'github_api_token': 'owner-token'},
                 'build': {'is_pull_request': True}, 'commit': {}, 'dependencies': [],
                 'parents': [], 'env_vars': {}, 'secrets': {}, 'registries': [], 'deployments': []}
         environment = {'INFRABOX_GENERAL_SYSTEM_NAMESPACE': 'test',
