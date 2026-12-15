@@ -311,11 +311,22 @@ account:
         # Enables LDAP, disables "account.signup.enabled"
         enabled: false
 
-        # DN
+        # DN (required unless external_secret.enabled)
         dn: # <REQUIRED>
 
-        # Password
+        # Password (required unless external_secret.enabled)
         password: # <REQUIRED>
+
+        external_secret:
+            enabled: false
+            refresh_interval: 1h
+            store_name: vault-backend
+            store_kind: ClusterSecretStore
+            remote_key:
+            dn_property: dn
+            password_property: password
+            # External Secrets template; .dn contains the value of dn_property.
+            dn_template: "{{ .dn }}"
 
         # Base
         base: # <REQUIRED>
