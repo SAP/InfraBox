@@ -14,11 +14,11 @@ export default {
     methods: {
         escapeHtml (text) {
             const map = {
-                '&': '&amp',
-                '<': '&lt',
-                '>': '&gt',
-                '"': '&quot',
-                "'": '&#039'
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
             }
 
             return text.replace(/[&<>"']/g, (m) => map[m])
@@ -96,7 +96,7 @@ export default {
 
             // this.charts.push(new DonutChart(d))
 
-            return '<div class="center-block" style="height:250px width:250px" id="pie-' + p.name + '"></div>'
+            return '<div class="center-block" style="height:250px width:250px" id="pie-' + this.handleString(p.name) + '"></div>'
         },
 
         handleParagraph (p) {
@@ -109,7 +109,7 @@ export default {
         handleIcon (i) {
             const color = this.getColor(i.color)
             let s = '<i class="fa '
-            s += i.name
+            s += this.handleString(i.name)
             s += '" style="color:'
             s += color
             s += '"aria-hidden="true"></i>'
@@ -168,7 +168,7 @@ export default {
                 s += '<font color="' + color + '">'
             }
 
-            s += txt.text
+            s += this.handleString(txt.text)
 
             if (color) {
                 s += '</font>'
