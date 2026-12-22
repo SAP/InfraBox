@@ -97,8 +97,9 @@ class TestCheckProjectAccessMcp(unittest.TestCase):
         g.mcp_enabled_projects = projects
         return g
 
-    def test_no_mcp_attr_allows_all(self):
-        g = MagicMock(spec=[])   # no mcp_enabled_projects attribute at all
+    def test_no_mcp_attr_preserves_opa_authenticated_session(self):
+        g = MagicMock(spec=['token'])
+        g.token = {'type': 'user', 'user': {'id': 'session-user'}}
         with patch.object(mcp_auth, 'g', g):
             self.assertTrue(mcp_auth.check_project_access_mcp('any-id'))
 
@@ -130,8 +131,9 @@ class TestCheckProjectAccessMcp(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestCheckTriggerAccessMcp(unittest.TestCase):
-    def test_no_mcp_attr_allows(self):
-        g = MagicMock(spec=[])
+    def test_no_mcp_attr_preserves_opa_authenticated_session(self):
+        g = MagicMock(spec=['token'])
+        g.token = {'type': 'user', 'user': {'id': 'session-user'}}
         with patch.object(mcp_auth, 'g', g):
             self.assertTrue(mcp_auth.check_trigger_access_mcp())
 
