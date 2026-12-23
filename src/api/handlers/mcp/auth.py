@@ -51,11 +51,18 @@ def mcp_auth_required(f):
     def decorated(*args, **kwargs):
         auth = request.headers.get('Authorization', '')
 
-        if not auth.startswith('Bearer ' + _MCP_TOKEN_PREFIX):
-            # not an MCP token — fall through to OPA auth (already done in before_request)
+        # Match every scheme that ibflask.get_token accepts for MCP tokens.
+        mcp_prefixes = tuple(scheme + _MCP_TOKEN_PREFIX
+                             for scheme in ('Bearer ', 'bearer ', 'token '))
+        if not auth.startswith(mcp_prefixes):
+            # Only a real OPA-authenticated identity may use the legacy fallback.
+            # The MCP placeholder is routing information, not authentication.
+            token = getattr(g, 'token', None)
+            if not token or not token.get('type') or token['type'] == 'mcp':
+                _reject(401, 'MCP token authentication required')
             return f(*args, **kwargs)
 
-        raw_token = auth[len('Bearer '):]
+        raw_token = auth.split(' ', 1)[1]
 
         # MCP tokens are only valid on /api/v1/mcp/* paths
         if not request.path.startswith(_MCP_PATH_PREFIX):
@@ -120,8 +127,9 @@ def check_project_access_mcp(project_id: str) -> bool:
     Session path: delegates to OPA (already checked in before_request).
     """
     if not hasattr(g, 'mcp_enabled_projects'):
-        # session / OPA path — access already verified
-        return True
+        # Missing MCP validation state must never grant access to a placeholder.
+        token = getattr(g, 'token', None)
+        return bool(token and token.get('type') and token['type'] != 'mcp')
 
     enabled = g.mcp_enabled_projects
     if not enabled:
@@ -150,7 +158,8 @@ def check_project_access_mcp(project_id: str) -> bool:
 def check_trigger_access_mcp() -> bool:
     """Return True if the current request may trigger builds."""
     if not hasattr(g, 'mcp_allow_trigger'):
-        return True
+        token = getattr(g, 'token', None)
+        return bool(token and token.get('type') and token['type'] != 'mcp')
     return bool(g.mcp_allow_trigger)
 
 

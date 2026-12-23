@@ -97,8 +97,9 @@ class TestCheckProjectAccessMcp(unittest.TestCase):
         g.mcp_enabled_projects = projects
         return g
 
-    def test_no_mcp_attr_allows_all(self):
-        g = MagicMock(spec=[])   # no mcp_enabled_projects attribute at all
+    def test_no_mcp_attr_preserves_opa_authenticated_session(self):
+        g = MagicMock(spec=['token'])
+        g.token = {'type': 'user', 'user': {'id': 'session-user'}}
         with patch.object(mcp_auth, 'g', g):
             self.assertTrue(mcp_auth.check_project_access_mcp('any-id'))
 
@@ -130,8 +131,9 @@ class TestCheckProjectAccessMcp(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestCheckTriggerAccessMcp(unittest.TestCase):
-    def test_no_mcp_attr_allows(self):
-        g = MagicMock(spec=[])
+    def test_no_mcp_attr_preserves_opa_authenticated_session(self):
+        g = MagicMock(spec=['token'])
+        g.token = {'type': 'user', 'user': {'id': 'session-user'}}
         with patch.object(mcp_auth, 'g', g):
             self.assertTrue(mcp_auth.check_trigger_access_mcp())
 
@@ -253,9 +255,10 @@ class TestMCPBuildsGet(unittest.TestCase):
     def setUp(self):
         _audit_stub.audit_mcp.reset_mock()
 
-    def _call(self, db, project_id='proj-1'):
+    def _call(self, db, project_id='proj-1', total=0):
         with _flask_app.test_request_context('/'):
             _real_flask.g.db = db
+            db.execute_one_dict.return_value = {'c': total}
             return mcp_builds_mod.MCPBuilds().get(project_id)
 
     def test_returns_build_list(self):
@@ -266,10 +269,11 @@ class TestMCPBuildsGet(unittest.TestCase):
              'created_at': datetime(2024, 1, 1), 'finished_at': None, 'status': 'finished'},
         ])
         with patch.object(mcp_builds_mod, 'check_project_access_mcp', return_value=True):
-            result = self._call(db)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]['build_number'], 1)
-        self.assertEqual(result[0]['branch'], 'main')
+            result = self._call(db, total=1)
+        self.assertEqual(result['total'], 1)
+        self.assertEqual(len(result['items']), 1)
+        self.assertEqual(result['items'][0]['build_number'], 1)
+        self.assertEqual(result['items'][0]['branch'], 'main')
 
     def test_forbidden_when_no_project_access(self):
         db = _make_db(rows=[])
@@ -293,8 +297,8 @@ class TestMCPBuildsGet(unittest.TestCase):
              'created_at': datetime(2024, 6, 1, 12, 0, 0), 'finished_at': None, 'status': None},
         ])
         with patch.object(mcp_builds_mod, 'check_project_access_mcp', return_value=True):
-            result = self._call(db)
-        self.assertEqual(result[0]['created_at'], '2024-06-01T12:00:00')
+            result = self._call(db, total=1)
+        self.assertEqual(result['items'][0]['created_at'], '2024-06-01T12:00:00')
 
 
 class TestMCPTriggerPost(unittest.TestCase):
