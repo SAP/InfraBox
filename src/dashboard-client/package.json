@@ -10,6 +10,7 @@
     "build": "node build/build.js",
     "e2e": "node test/e2e/runner.js",
     "test": "npm run unit && npm run e2e",
+    "test:archive": "node --test test/archive-download.test.js",
     "lint": "eslint --ext .js,.vue src test/unit/specs test/e2e/specs"
   },
   "dependencies": {
