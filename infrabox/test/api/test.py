@@ -10,6 +10,7 @@ from job_api_test import JobApiTest
 from test_github_job_auth import GitHubJobAuthTest
 from build_test import BuildTest
 from job_test import JobTest
+from archive_download_test import ArchiveDownloadTest
 from project_test import ProjectTest
 from trigger_test import TriggerTest
 from test_github_trigger import GitHubTriggerTest
@@ -34,6 +35,7 @@ if __name__ == '__main__':
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(GitHubJobAuthTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(BuildTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(JobTest))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(ArchiveDownloadTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(CollaboratorsTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TokensTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(SecretsTest))

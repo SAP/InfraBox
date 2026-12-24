@@ -723,7 +723,7 @@ class ArchiveDownload(Resource):
                 FROM cluster
                 WHERE name=%s
             ''', [job_cluster])
-            url = '%s/api/v1/projects/%s/jobs/%s/archive/download?filename=%s' % (c['root_url'], project_id, job_id, filename)
+            url = '%s/api/v1/projects/%s/jobs/%s/archive/download' % (c['root_url'], project_id, job_id)
             if not token:
                 try:
                     token = encode_user_token(g.token['user']['id'])
@@ -733,7 +733,15 @@ class ArchiveDownload(Resource):
             headers = {'Authorization': 'bearer ' + token}
 
             # TODO(ib-steffen): allow custom ca bundles
-            r = requests.get(url, headers=headers, timeout=120, verify=False)
+            try:
+                r = requests.get(url, params={'filename': filename}, headers=headers,
+                                 timeout=120, verify=False, allow_redirects=False)
+            except requests.RequestException:
+                abort(502, description='Failed to download archive from job cluster')
+            if r.status_code == 404:
+                abort(404)
+            if r.status_code != 200:
+                abort(502, description='Failed to download archive from job cluster')
             f = BytesIO(r.content)
             f.seek(0)
 
