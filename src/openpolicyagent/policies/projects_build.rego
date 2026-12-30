@@ -14,6 +14,10 @@ build_project_public(project){
     projects[i].public = true
 }
 
+# Paths of the form builds/<build_id>/<action> that change a build. They have the same length as
+# builds/<build_number>/<restart_counter> and need their own rules.
+build_actions = {"restart", "abort"}
+
 allow {
     api.method = "GET"
     api.path = ["api", "v1", "projects", project, "builds", _, "restart"]
@@ -79,7 +83,8 @@ allow {
 
 allow {
     api.method = "GET"
-    api.path = ["api", "v1", "projects", project, "builds", _, _]
+    api.path = ["api", "v1", "projects", project, "builds", _, last]
+    not build_actions[last]
     build_project_public( project )
 }
 
@@ -127,7 +132,8 @@ allow {
 
 allow {
     api.method = "GET"
-    api.path = ["api", "v1", "projects", project, "builds", _, _]
+    api.path = ["api", "v1", "projects", project, "builds", _, last]
+    not build_actions[last]
     api.token.type = "global"
     build_collaborator([api.token.user.id, project])
 }

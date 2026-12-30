@@ -7,7 +7,6 @@ import sys
 import eventlet
 eventlet.monkey_patch()
 
-import urllib3
 import flask_socketio
 import socketio
 
@@ -104,7 +103,6 @@ def main(): # pragma: no cover
                                   async_mode='eventlet',
                                   client_manager=client_manager)
 
-    urllib3.disable_warnings()
 
     @sio.on('listen:jobs')
     def __listen_jobs(project_id):

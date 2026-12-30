@@ -14,7 +14,7 @@ from infrabox_job.process import Failure, Error
 class Job(object):
     def __init__(self):
         self.api_server =  "http://infrabox-api." + os.environ["INFRABOX_GENERAL_SYSTEM_NAMESPACE"] + ":8080/api/job"
-        self.verify = False
+        self.verify = True
 
         self.job = None
         self.project = None
