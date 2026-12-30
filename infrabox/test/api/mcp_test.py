@@ -95,6 +95,8 @@ class TestCheckProjectAccessMcp(unittest.TestCase):
     def _g_with_projects(self, projects):
         g = MagicMock()
         g.mcp_enabled_projects = projects
+        g.mcp_token_user_id = 'test-user'
+        g.db.execute_one.return_value = [1]
         return g
 
     def test_no_mcp_attr_preserves_opa_authenticated_session(self):

@@ -19,6 +19,8 @@ from secrets_test import SecretsTest
 from collaborators_test import CollaboratorsTest
 from user_test import UserTest
 from global_tokens_test import UserGlobalTokensTest
+from mcp_auth_security_test import TestMcpAuthenticationSecurity, TestMcpProjectRouteMembership
+from project_job_authorization_test import TestProjectJobAuthorization
 
 from pyinfraboxutils.storage import storage
 
@@ -41,6 +43,9 @@ if __name__ == '__main__':
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(SecretsTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(UserTest))
         suite.addTests(unittest.TestLoader().loadTestsFromTestCase(UserGlobalTokensTest))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TestMcpAuthenticationSecurity))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TestMcpProjectRouteMembership))
+        suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TestProjectJobAuthorization))
 
         testRunner = XMLTestRunner(output=output)
         #unittest.main(testRunner = XMLTestRunner(output=output),
