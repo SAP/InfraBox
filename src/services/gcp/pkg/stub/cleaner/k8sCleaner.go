@@ -1,21 +1,20 @@
 package cleaner
 
 import (
-    "fmt"
-    "time"
+	"fmt"
+	"time"
 
-    "github.com/sirupsen/logrus"
-    appV1 "k8s.io/api/apps/v1"
-    batchV1 "k8s.io/api/batch/v1"
-    apiCoreV1 "k8s.io/api/core/v1"
-    apiExtV1Beta1 "k8s.io/api/extensions/v1beta1"
-    "k8s.io/apimachinery/pkg/apis/meta/v1"
-    "k8s.io/client-go/kubernetes"
-    typedAppV1 "k8s.io/client-go/kubernetes/typed/apps/v1"
-    typedBatchV1 "k8s.io/client-go/kubernetes/typed/batch/v1"
-    corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
-    "k8s.io/client-go/kubernetes/typed/extensions/v1beta1"
-    _ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
+	"github.com/sirupsen/logrus"
+	appV1 "k8s.io/api/apps/v1"
+	batchV1 "k8s.io/api/batch/v1"
+	apiCoreV1 "k8s.io/api/core/v1"
+	apiExtV1Beta1 "k8s.io/api/extensions/v1beta1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	typedAppV1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	typedBatchV1 "k8s.io/client-go/kubernetes/typed/batch/v1"
+	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 )
 
 // Attempts to remove all objects in a kubernetes cluster connected to persistent resources.
@@ -23,14 +22,18 @@ type clusterCleaner struct {
 	clientSet kubernetes.Interface
 	log       *logrus.Entry
 
-	nsIf corev1.NamespaceInterface
-	pvIf corev1.PersistentVolumeInterface
+	nsIf             corev1.NamespaceInterface
+	pvIf             corev1.PersistentVolumeInterface
+	newIngressClient func(kubernetes.Interface, string) ingressClient
 }
 
 func NewK8sCleaner(cs kubernetes.Interface, log *logrus.Entry) *clusterCleaner {
 	cc := &clusterCleaner{
 		log:       log,
 		clientSet: cs,
+		newIngressClient: func(clientSet kubernetes.Interface, namespace string) ingressClient {
+			return &networkingIngressClient{client: clientSet.NetworkingV1().RESTClient(), namespace: namespace}
+		},
 	}
 
 	if cs != nil {
@@ -64,7 +67,7 @@ func (cc *clusterCleaner) Cleanup() (bool, error) {
 		cc.log.Error("couldn't remove all persistent volumes: ", err.Error())
 	}
 
-	return isNamespacesClean && isPodsClean && isPvcsClean && isPvsClean , err
+	return isNamespacesClean && isPodsClean && isPvcsClean && isPvsClean, err
 }
 
 func (cc *clusterCleaner) cleanPvcsInAllNamespaces(clientSet kubernetes.Interface) (bool, error) {
@@ -145,7 +148,7 @@ func (cc *clusterCleaner) cleanAllNamespaces(clientSet kubernetes.Interface) (bo
 
 		go func(nsName string,
 			pvcIf corev1.PersistentVolumeClaimInterface,
-			ingIf v1beta1.IngressInterface,
+			ingIf ingressClient,
 			deplIf typedAppV1.DeploymentInterface,
 			jobIf typedBatchV1.JobInterface,
 			statefulSetIf typedAppV1.StatefulSetInterface,
@@ -157,7 +160,7 @@ func (cc *clusterCleaner) cleanAllNamespaces(clientSet kubernetes.Interface) (bo
 
 		}(ns.GetName(),
 			clientSet.CoreV1().PersistentVolumeClaims(ns.GetName()),
-			clientSet.ExtensionsV1beta1().Ingresses(ns.GetName()),
+			cc.newIngressClient(clientSet, ns.GetName()),
 			clientSet.AppsV1().Deployments(ns.GetName()),
 			clientSet.BatchV1().Jobs(ns.GetName()),
 			clientSet.AppsV1().StatefulSets(ns.GetName()),
@@ -194,7 +197,7 @@ func (cc *clusterCleaner) collectResults(toDur time.Duration, numExpectedResults
 }
 
 func (cc *clusterCleaner) cleanupNamespace(ns string,
-	ingIf v1beta1.IngressInterface,
+	ingIf ingressClient,
 	deplIf typedAppV1.DeploymentInterface,
 	jobIf typedBatchV1.JobInterface,
 	statefulSetIf typedAppV1.StatefulSetInterface,
@@ -346,7 +349,7 @@ func (cc *clusterCleaner) enableStatefulSetForceDeleteIfNecessary(statefulSet *a
 	return nil
 }
 
-func (cc *clusterCleaner) cleanAllIngressInNamespace(ns string, ingIf v1beta1.IngressInterface) (bool, error) {
+func (cc *clusterCleaner) cleanAllIngressInNamespace(ns string, ingIf ingressClient) (bool, error) {
 	list, err := ingIf.List(v1.ListOptions{IncludeUninitialized: true})
 	if err != nil {
 		cc.log.Errorf("couldn't list all ingresses in the namespace %s. err: %s", ns, err.Error())
@@ -372,7 +375,7 @@ func (cc *clusterCleaner) cleanAllIngressInNamespace(ns string, ingIf v1beta1.In
 	return false, nil
 }
 
-func (cc *clusterCleaner) enableIngressForceDeleteIfNecessary(ingress *apiExtV1Beta1.Ingress, now time.Time, ns string, ingIf v1beta1.IngressInterface) error {
+func (cc *clusterCleaner) enableIngressForceDeleteIfNecessary(ingress *apiExtV1Beta1.Ingress, now time.Time, ns string, ingIf ingressClient) error {
 	if ingress.GetDeletionTimestamp() == nil {
 		return nil
 	}
