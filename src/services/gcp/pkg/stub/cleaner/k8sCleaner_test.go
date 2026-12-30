@@ -14,6 +14,7 @@ import (
 	"k8s.io/api/extensions/v1beta1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	k8sFake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/sap/infrabox/src/services/gcp/pkg/stub/cleaner/mocks"
@@ -119,6 +120,9 @@ func TestCleanupCluster_IfClusterIsEmpty_ReturnsEmptyCluster(t *testing.T) {
 	cs := k8sFake.NewSimpleClientset(ns)
 
 	cleaner := NewK8sCleaner(cs, logrus.WithField("test", "test"))
+	cleaner.newIngressClient = func(cs kubernetes.Interface, namespace string) ingressClient {
+		return cs.ExtensionsV1beta1().Ingresses(namespace)
+	}
 
 	isClean, err := cleaner.Cleanup()
 	require.New(t).NoError(err)
@@ -140,8 +144,6 @@ func TestCleanupNamespace_ReturnsErrorIfSomethingFailed(t *testing.T) {
 			cs.AppsV1().Deployments(namespace),
 			cs.BatchV1().Jobs(namespace),
 			cs.AppsV1().StatefulSets(namespace),
-			cs.AppsV1beta1().StatefulSets(namespace),
-			cs.AppsV1beta2().StatefulSets(namespace),
 			cs.AppsV1().DaemonSets(namespace))
 
 		require.New(t).Error(err)
@@ -182,6 +184,9 @@ func TestCleanAllNamespace_DoesNotCleanupInSystemNamespace(t *testing.T) {
 	}
 
 	cleaner := NewK8sCleaner(cs, logrus.WithField("test", "test"))
+	cleaner.newIngressClient = func(cs kubernetes.Interface, namespace string) ingressClient {
+		return cs.ExtensionsV1beta1().Ingresses(namespace)
+	}
 	isClean, _ := cleaner.cleanAllNamespaces(cs)
 	require.Equal(t, isClean, false)
 
