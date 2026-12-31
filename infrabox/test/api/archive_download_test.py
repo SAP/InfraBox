@@ -21,7 +21,9 @@ class ArchiveDownloadTest(unittest.TestCase):
         app = Flask('archive-download-test')
         dependencies = {}
         for name, values in {
-                'pyinfraboxutils.ibflask': {'OK': Mock()},
+                # The loader also imports unrelated handlers that use this decorator.
+                'pyinfraboxutils.ibflask': {
+                    'OK': Mock(), 'check_job_belongs_to_project': lambda function: function},
                 'pyinfraboxutils.ibrestplus': {'api': Api(app), 'response_model': {}},
                 'pyinfraboxutils.storage': {'storage': Mock()},
                 'pyinfraboxutils.token': {'encode_user_token': Mock()},

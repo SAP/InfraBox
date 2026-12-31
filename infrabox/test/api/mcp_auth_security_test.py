@@ -39,6 +39,7 @@ class TestMcpAuthenticationSecurity(unittest.TestCase):
         with self.app.test_request_context(path, headers=headers):
             g.db = MagicMock()
             g.db.execute_one_dict.return_value = row
+            g.db.execute_one.return_value = [1]
             g.token = {'type': 'mcp'} if identity is _UNSET else identity
 
             @auth.mcp_auth_required
@@ -100,7 +101,7 @@ class TestMcpAuthenticationSecurity(unittest.TestCase):
         result = self._call(None, identity={'type': 'user', 'user': {'id': 'test-user'}})
         self.assertEqual(result, {'allowed': True, 'outside_scope': True, 'trigger': True})
 
-    def test_validated_empty_project_scope_remains_unrestricted(self):
+    def test_validated_empty_scope_allows_current_collaborations(self):
         row = dict(self.row, enabled_projects={})
         for scheme in ('Bearer', 'bearer', 'token'):
             with self.subTest(scheme=scheme):

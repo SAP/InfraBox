@@ -15,6 +15,11 @@ spec:
             memory: 1Gi
     env:
     {{ include "env_general" . | indent 4 }}
+    {{ include "env_ca" . | indent 4 }}
+{{ if .Values.general.ca_bundle_pem }}
+    -   name: GIT_SSL_CAINFO
+        value: /etc/infrabox/ca/ca-bundle.pem
+{{ end }}
     {{ include "env_cluster" . | indent 4 }}
     {{ include "github_access" . | indent 4 }}
     -
@@ -24,6 +29,11 @@ spec:
         name: INFRABOX_LOCAL_CACHE_ENABLED
         value: {{ .Values.local_cache.enabled | quote }}
     volumeMounts:
+{{ if .Values.general.ca_bundle_pem }}
+    -   name: client-ca-source
+        mountPath: /etc/infrabox/ca-source
+        readOnly: true
+{{ end }}
     -
         mountPath: /etc/docker/daemon.json
         name: dockerd-config
@@ -51,6 +61,11 @@ spec:
         name: local-cache
 {{ end }}
     volumes:
+{{ if .Values.general.ca_bundle_pem }}
+    -   name: client-ca-source
+        configMap:
+            name: infrabox-client-ca
+{{ end }}
     -
         name: data-dir
         emptyDir: {}

@@ -28,7 +28,7 @@ def execute_github_api(owner, repo, resource, token, github_app=None):
                 'Authorization': authorization,
                 'Accept': 'application/vnd.github+json',
                 'User-Agent': 'InfraBox',
-            }, timeout=10, allow_redirects=False, verify=github_app.verify if github_app else False)
+            }, timeout=10, allow_redirects=False, verify=github_app.verify if github_app else True)
         except requests.RequestException as exc:
             abort(502, 'GitHub commit lookup failed (%s)' % type(exc).__name__)
 

@@ -12,7 +12,7 @@ from flask import g, abort, Response, send_file, request, redirect
 from flask_restx import Resource, fields
 
 from pyinfraboxutils import get_logger
-from pyinfraboxutils.ibflask import OK
+from pyinfraboxutils.ibflask import OK, check_job_belongs_to_project
 from pyinfraboxutils.ibrestplus import api, response_model
 from pyinfraboxutils.storage import storage
 from pyinfraboxutils.token import encode_user_token
@@ -664,6 +664,7 @@ class JobRerun(Resource):
 class JobAbort(Resource):
 
     @api.response(200, 'Success', response_model)
+    @check_job_belongs_to_project
     #pylint: disable=unused-argument
     def get(self, project_id, job_id):
         '''
@@ -735,7 +736,7 @@ class ArchiveDownload(Resource):
             # TODO(ib-steffen): allow custom ca bundles
             try:
                 r = requests.get(url, params={'filename': filename}, headers=headers,
-                                 timeout=120, verify=False, allow_redirects=False)
+                                 timeout=120, allow_redirects=False)
             except requests.RequestException:
                 abort(502, description='Failed to download archive from job cluster')
             if r.status_code == 404:
@@ -788,6 +789,7 @@ class ArchiveDownloadAll(Resource):
 @api.response(403, 'Not Authorized')
 class Console(Resource):
 
+    @check_job_belongs_to_project
     def get(self, project_id, job_id):
         '''
         Returns job's console output

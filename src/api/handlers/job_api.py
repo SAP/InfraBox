@@ -47,12 +47,15 @@ def delete_file(path):
             logger.warning("Failed to delete file: %s", error)
 
 class Vault():
-    def __init__(self, base_url, namespace, version, role_id, secret_id):
-        self.base_url = base_url
+    def __init__(self, base_url, namespace, version, role_id, secret_id, verify=True):
+        if not verify:
+            raise ValueError('Vault certificate verification cannot be disabled')
+        self.base_url = base_url.rstrip('/')
         self.namespace = namespace
         self.version = version
         self.role_id = role_id
         self.secret_id = secret_id
+        self.verify = verify
         self.token = None
         self.policies = None
 
@@ -66,7 +69,7 @@ class Vault():
         json_data = json.dumps(app_role)
         for i in range(0, 10):
             try:
-                res = requests.post(url=app_role_url, data=json_data, verify=False, timeout=10)
+                res = requests.post(url=app_role_url, data=json_data, verify=self.verify, timeout=10)
             except requests.exceptions.RequestException as e:
                 abort(400, "Vault AppRole authentication request failed: %s" % type(e).__name__)
             if res.status_code in (400, 401, 403):
@@ -86,9 +89,9 @@ class Vault():
         if not token:
             return None
         try:
-            lookup_url = self.base_url + '/v1/' + self.namespace + '/auth/token/lookup-self' if self.namespace else self.base_url + 'v1/auth/token/lookup-self'
+            lookup_url = self.base_url + '/v1/' + self.namespace + '/auth/token/lookup-self' if self.namespace else self.base_url + '/v1/auth/token/lookup-self'
             with request_stage("vault_token_lookup_request"):
-                res = requests.get(url=lookup_url, headers={"X-Vault-Token": token}, verify=False, timeout=10)
+                res = requests.get(url=lookup_url, headers={"X-Vault-Token": token}, verify=self.verify, timeout=10)
             if res.status_code == 200:
                 json_res = json.loads(res.content)
                 policies = json_res['data']['policies']
@@ -121,7 +124,7 @@ class Vault():
             
             for i in range(0, 10):
                 with request_stage("vault_batch_token_request"):
-                    res = requests.post(url=url, json=batch_payload, headers={"X-Vault-Token": service_token}, verify=False, timeout=10)
+                    res = requests.post(url=url, json=batch_payload, headers={"X-Vault-Token": service_token}, verify=self.verify, timeout=10)
                 if res.status_code == 200:
                     json_res = json.loads(res.content)
                     token = json_res['auth']['client_token']
@@ -150,11 +153,11 @@ class Vault():
         return url
 
     @trace_stage('vault_secret_read')
-    def get_value_from_vault(self, token, secret_path, secret_key, verify):
+    def get_value_from_vault(self, token, secret_path, secret_key):
         try:
             url = self._get_api_url(secret_path)
             for i in range(0, 10):
-                response = requests.get(url=url, headers={'X-Vault-Token': token}, verify=verify, timeout=30)
+                response = requests.get(url=url, headers={'X-Vault-Token': token}, verify=self.verify, timeout=30)
                 if response.status_code == 200:
                     json_res = json.loads(response.content)
                     if json_res['data'].get('data') and isinstance(json_res['data'].get('data'), dict):
@@ -392,6 +395,13 @@ class Job(Resource):
         is_fork = data['job'].get('fork', False)
         # Cache Vault instances per vault name+project so we create them only once
         vault_cache = {}
+        vault_ca_files = []
+
+        @after_this_request
+        def close_vault_ca_files(response):
+            for ca_file in vault_ca_files:
+                ca_file.close()
+            return response
 
         def get_secret_type(name):
             try:
@@ -433,7 +443,15 @@ class Job(Resource):
                 vault_key = f"{vault_name}-{data['project']['id']}"
                 vault_client = vault_cache.get(vault_key)
                 if not vault_client:
-                    vault_client = Vault(url, namespace, version, role_id, secret_id)
+                    verify = True
+                    if ca:
+                        ca_file = tempfile.NamedTemporaryFile()
+                        vault_ca_files.append(ca_file)
+                        ca_bytes = ca.encode('utf-8') if isinstance(ca, str) else bytes(ca)
+                        ca_file.write(ca_bytes)
+                        ca_file.flush()
+                        verify = ca_file.name
+                    vault_client = Vault(url, namespace, version, role_id, secret_id, verify=verify)
                     vault_cache[vault_key] = vault_client
 
                 if validate_res == 'token':
@@ -448,14 +466,9 @@ class Job(Resource):
                 else:
                     abort(400, "Invalid authentication configuration for Vault '%s'" % vault_name)
 
-                if not ca:
-                    logger.info('Start to get value from vault %s', vault_name)
-                    return trace_call('vault_read:%s' % vault_name, vault_client.get_value_from_vault, token_to_use, secret_path, secret_key, False)
-                else:
-                    with tempfile.NamedTemporaryFile(delete=False) as f:
-                        f.write(ca)
-                        f.flush()  # ensure all data written
-                    return trace_call('vault_read:%s' % vault_name, vault_client.get_value_from_vault, token_to_use, secret_path, secret_key, f.name)
+                logger.info('Start to get value from vault %s', vault_name)
+                return trace_call('vault_read:%s' % vault_name, vault_client.get_value_from_vault,
+                                  token_to_use, secret_path, secret_key)
             else:
                 if is_fork:
                     abort(400, 'Access to secret %s is not allowed from a fork' % name)
@@ -863,7 +876,7 @@ class Output(Resource):
                 token = encode_job_token(job_id)
                 headers = {'Authorization': 'bearer ' + token}
                 logger.info("Uploading output of job {} to another cluster {}".format(job_id, url))
-                r = requests.post(url, files=files, headers=headers, timeout=120, verify=False)
+                r = requests.post(url, files=files, headers=headers, timeout=120)
 
                 if r.status_code != 200:
                     logger.error(r.text)
@@ -926,7 +939,7 @@ class OutputParent(Resource):
         url = '%s/api/job/output/%s?filename=%s' % (c['root_url'], parent_job_id, filename)
 
         try:
-            r = requests.get(url, headers=headers, timeout=120, verify=False)
+            r = requests.get(url, headers=headers, timeout=120)
             if r.status_code != 200:
                 f = None
             else:

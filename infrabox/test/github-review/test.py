@@ -132,8 +132,7 @@ class TestIt(unittest.TestCase):
             'status_url',
             data='{"state": "pending", "target_url": "GITHUB_URL/dashboard/#/project/projectname/build/123/123/job/jobname", "description": "%s", "context": "Job: jobname"}' % ("project_id:%s job_id:%s" % (self.job_data['project_id'], self.job_data['id']) ),
             headers={'Authorization': 'token token', 'User-Agent': 'InfraBox'},
-            timeout=10,
-            verify=False)
+            timeout=10)
 
     @mock.patch('requests.post')
     @mock.patch('review.get_env')
@@ -162,8 +161,7 @@ class TestIt(unittest.TestCase):
             data=data,
             headers={'Authorization': 'token token',
                      'User-Agent': 'InfraBox'},
-            timeout=10,
-            verify=False)
+            timeout=10)
 
     def test_status_error(self):
         # pylint: disable=no-value-for-parameter

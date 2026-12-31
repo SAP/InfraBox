@@ -38,7 +38,7 @@
                         <div v-if="userProjects.length > 0" style="padding: 0 16px 12px;">
                             <div style="font-size: 13px; color: #666; margin-bottom: 6px;">
                                 Project scope
-                                <small style="color: #999; margin-left: 6px;">leave all unchecked to allow access to all projects</small>
+                                <small style="color: #999; margin-left: 6px;">leave all unchecked to allow access to all projects you collaborate on</small>
                             </div>
                             <div style="display: flex; flex-wrap: wrap; gap: 4px 16px;">
                                 <label v-for="p in userProjects" :key="p.id" class="mcp-project-checkbox">
@@ -70,7 +70,7 @@
                             <md-table-row :key="t.token_id">
                                 <md-table-cell>{{ t.name }}</md-table-cell>
                                 <md-table-cell>
-                                    <span v-if="!t.enabled_projects || Object.keys(t.enabled_projects).length === 0" class="mcp-all-projects">all projects</span>
+                                    <span v-if="!t.enabled_projects || Object.keys(t.enabled_projects).length === 0" class="mcp-all-projects">all my projects</span>
                                     <span v-else class="mcp-project-count">{{ Object.keys(t.enabled_projects).length }} project(s)</span>
                                 </md-table-cell>
                                 <md-table-cell>{{ formatDate(t.created_at) }}</md-table-cell>
@@ -102,7 +102,7 @@
                                     <div style="padding: 8px 0;">
                                         <div style="font-size: 13px; color: #666; margin-bottom: 8px;">
                                             Project scope
-                                            <small style="color: #999; margin-left: 6px;">leave all unchecked to allow access to all projects</small>
+                                            <small style="color: #999; margin-left: 6px;">leave all unchecked to allow access to all projects you collaborate on</small>
                                         </div>
                                         <div style="display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 12px;">
                                             <label v-for="p in userProjects" :key="p.id" class="mcp-project-checkbox">

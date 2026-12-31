@@ -12,7 +12,6 @@ import shlex
 import uuid
 import base64
 import traceback
-import urllib3
 import yaml
 import tarfile
 import signal
@@ -32,7 +31,6 @@ from pyinfraboxutils.coverage import Parser as CoverageParser
 from pyinfraboxutils import get_env
 from pyinfraboxutils import get_logger
 
-urllib3.disable_warnings()
 logger = get_logger('scheduler')
 
 ERR_EXIT_FAILURE = 1

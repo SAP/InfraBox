@@ -230,7 +230,6 @@ def get_github_app():
         _github_app = GitHubApp(
             os.environ['INFRABOX_GITHUB_API_URL'],
             os.environ.get('INFRABOX_GITHUB_APP_CREDENTIALS_PATH',
-                           '/var/run/secrets/infrabox.net/github-app'),
-            verify=os.environ.get('INFRABOX_GENERAL_DONT_CHECK_CERTIFICATES') != 'true')
+                           '/var/run/secrets/infrabox.net/github-app'))
     return _github_app
 

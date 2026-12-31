@@ -115,15 +115,23 @@ def mcp_auth_required(f):
     return decorated
 
 
+def _token_owner_is_collaborator(project_id: str) -> bool:
+    """Return True if the owner of the MCP token is a collaborator of project_id."""
+    return bool(g.db.execute_one('''
+        SELECT 1 FROM collaborator WHERE user_id = %s AND project_id::text = %s
+    ''', [g.mcp_token_user_id, project_id]))
+
+
 def check_project_access_mcp(project_id: str) -> bool:
     """Return True if the current request may access project_id.
 
     enabled_projects semantics (intentional):
-      {}          → allow all projects (user chose no restriction when creating the token)
-      {id: ...}   → allow only the listed project IDs
+      {}          → allow all projects the owner of the token collaborates on
+      {id: ...}   → allow only the listed project IDs out of these
 
-    MCP token path: project must be in g.mcp_enabled_projects and not past
-    its per-project expiry (if set).
+    MCP token path: the owner of the token must be a collaborator of the project,
+    and the project must be in g.mcp_enabled_projects and not past its
+    per-project expiry (if set).
     Session path: delegates to OPA (already checked in before_request).
     """
     if not hasattr(g, 'mcp_enabled_projects'):
@@ -133,8 +141,8 @@ def check_project_access_mcp(project_id: str) -> bool:
 
     enabled = g.mcp_enabled_projects
     if not enabled:
-        # empty dict → no project restriction, allow all
-        return True
+        # empty dict → no restriction within the projects of the token owner
+        return _token_owner_is_collaborator(project_id)
 
     if project_id not in enabled:
         return False
@@ -152,7 +160,7 @@ def check_project_access_mcp(project_id: str) -> bool:
             # Malformed expiry — treat as expired rather than silently granting access.
             return False
 
-    return True
+    return _token_owner_is_collaborator(project_id)
 
 
 def check_trigger_access_mcp() -> bool:

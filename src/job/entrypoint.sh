@@ -89,6 +89,26 @@ else
     echo "Using host docker daemon socket"
 fi
 
+if [ -f /etc/infrabox/ca-source/extra-ca.pem ]; then
+    # Build the HTTPS trust bundle even when using a host Docker socket.
+    mkdir -p /etc/infrabox/ca
+    python3 - <<'PY'
+from pathlib import Path
+from requests.certs import where
+
+sources = [where(), '/etc/infrabox/ca-source/extra-ca.pem']
+for optional_ca in ('/etc/ssl/certs/saprootca.pem',
+                    '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'):
+    if Path(optional_ca).is_file():
+        sources.append(optional_ca)
+bundle = Path('/etc/infrabox/ca/ca-bundle.pem')
+bundle.write_bytes(b'\n'.join(Path(source).read_bytes() for source in sources) + b'\n')
+bundle.chmod(0o444)
+PY
+    export REQUESTS_CA_BUNDLE=/etc/infrabox/ca/ca-bundle.pem
+    export GIT_SSL_CAINFO=/etc/infrabox/ca/ca-bundle.pem
+fi
+
 if [ ! -z "$INFRABOX_GIT_PRIVATE_KEY" ]; then
     echo "Setting private key"
     eval `ssh-agent -s`

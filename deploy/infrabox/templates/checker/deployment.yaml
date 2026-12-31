@@ -13,12 +13,14 @@ spec:
             app: infrabox-checker
     template:
         metadata:
+            {{ include "ca_annotations" . | indent 12 }}
             labels:
                 app: infrabox-checker
         spec:
             {{ include "imagePullSecret" . | indent 8 }}
             terminationGracePeriodSeconds: 0
             serviceAccountName: infrabox
+            {{ include "ca_init_container" (dict "root" . "image" "checker") | indent 12 }}
             containers:
             {{ include "containers_database" . | indent 12 }}
             -
@@ -27,6 +29,7 @@ spec:
                 env:
                 {{ include "env_database" . | indent 16 }}
                 {{ include "env_general" . | indent 16 }}
+                {{ include "env_ca" . | indent 16 }}
                 {{ include "env_cluster" . | indent 16 }}
                 {{ include "env_ha" . | indent 16 }}
                 {{ include "env_monitoring" . | indent 16 }}
@@ -50,6 +53,7 @@ spec:
                 {{ include "mounts_rsa_private" . | indent 16 }}
                 {{ include "mounts_rsa_public" . | indent 16 }}
                 {{ include "mounts_gcs" . | indent 16 }}
+                {{ include "mounts_ca" . | indent 16 }}
                 {{ if .Values.dev.enabled }}
                 -
                     name: code
@@ -63,6 +67,7 @@ spec:
                     readOnly: true
                 {{ end }}
             volumes:
+                {{ include "volumes_ca" . | indent 16 }}
                 {{ include "volumes_database" . | indent 16 }}
                 {{ include "volumes_rsa" . | indent 16 }}
                 {{ include "volumes_gcs" . | indent 16 }}

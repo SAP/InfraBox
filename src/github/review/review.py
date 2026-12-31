@@ -10,9 +10,6 @@ import requests
 import psycopg2
 
 
-import urllib3
-urllib3.disable_warnings()
-
 from pyinfraboxutils import get_logger, get_env, get_root_url
 from pyinfraboxutils.db import connect_db
 from pyinfraboxutils.leader import elect_leader, is_leader, is_active
@@ -182,7 +179,6 @@ def handle_job_update(conn, event):
         "context": "Job: %s" % job_name
     }
 
-    # TODO(ib-steffen): support ca bundles
     try:
         if app is not None:
             r = app.post_status(github_status_url, payload)
@@ -191,8 +187,7 @@ def handle_job_update(conn, event):
                               data=json.dumps(payload),
                               headers={'Authorization': 'token ' + github_api_token,
                                        'User-Agent': 'InfraBox'},
-                              timeout=10,
-                              verify=False)
+                              timeout=10)
         if r.status_code != 201:
             logger.warning("[job: %s] Failed to update github status: HTTP %s", job_id, r.status_code)
             return False

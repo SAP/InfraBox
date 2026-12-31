@@ -131,7 +131,7 @@ class GitHubTriggerTest(unittest.TestCase):
         self.app.get_token.assert_not_called()
         for entry in self.http.call_args_list:
             self.assertEqual(entry.kwargs['headers']['Authorization'], 'token owner-token')
-            self.assertFalse(entry.kwargs['verify'])
+            self.assertTrue(entry.kwargs['verify'])
 
     def test_missing_legacy_token_returns_controlled_error(self):
         self.owner_token = None

@@ -1,7 +1,6 @@
 import argparse
 import os
 import time
-import urllib3
 import random
 import string
 import uuid
@@ -60,7 +59,7 @@ class Checker(object):
 
     def _check_dashboard(self):
         try:
-            r = requests.head(self.root_url, verify=False, timeout=30)
+            r = requests.head(self.root_url, timeout=30)
             self.logger.debug("Dashboard checking - HTTP Status code: %d" % r.status_code)
             if r.status_code != 200:
                 self.infrabox_dashboard_access_errors.inc()
@@ -86,14 +85,18 @@ class Checker(object):
 
     @INFRABOX_API_DURATION.time()
     def _request_api_with_metrics(self):
-        return requests.head(self.root_url + '/api/ping', verify=False, timeout=30)
+        return requests.head(self.root_url + '/api/ping', timeout=30)
 
     def _check_pods(self):
         try:
             h = {'Authorization': 'Bearer %s' % self.args.token}
+            ca_bundle = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE')
+            if not ca_bundle:
+                service_account_ca = '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
+                ca_bundle = service_account_ca if os.path.isfile(service_account_ca) else True
             r = requests.get(
                 self.args.api_server + '/api/v1/namespaces/%s/pods' % self.namespace,
-                headers=h, timeout=30, verify=False)
+                headers=h, timeout=30, verify=ca_bundle)
             if r.status_code != 200:
                 self.logger.debug('Pods checking - HTTP Status code: %d' % r.status_code)
                 return False
@@ -274,8 +277,6 @@ def main():
     get_env('INFRABOX_ROOT_URL')
     get_env('INFRABOX_HA_CHECK_INTERVAL')
     get_env('INFRABOX_HA_ACTIVE_TIMEOUT')
-
-    urllib3.disable_warnings()
 
     logger = get_logger("checker_main")
 
