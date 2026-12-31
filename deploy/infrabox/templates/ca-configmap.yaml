@@ -1,0 +1,14 @@
+{{- if .Values.general.ca_bundle_pem }}
+{{- $root := . }}
+{{- range $namespace := list (include "system_namespace" .) (include "worker_namespace" .) | uniq }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: infrabox-client-ca
+    namespace: {{ $namespace }}
+data:
+    extra-ca.pem: |-
+{{ $root.Values.general.ca_bundle_pem | b64dec | indent 8 }}
+{{- end }}
+{{- end }}

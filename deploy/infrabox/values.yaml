@@ -10,9 +10,12 @@ system_namespace: infrabox-system
 worker_namespace: infrabox-worker
 
 general:
-    # Set it to true if certificates of your Github Enterprise the SSL
-    # certificate you are using for InfraBox itself are self signed.
+    # Keep certificate verification enabled and configure additional CAs below.
     dont_check_certificates: false
+
+    # Base64-encoded PEM CA certificates for internal HTTPS services.
+    # Combined with the image's public CAs and Kubernetes service-account CA.
+    ca_bundle_pem: ""
 
     report_issue_url: https://github.com/SAP/infrabox/issues
 

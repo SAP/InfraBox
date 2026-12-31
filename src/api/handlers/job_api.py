@@ -447,7 +447,8 @@ class Job(Resource):
                     if ca:
                         ca_file = tempfile.NamedTemporaryFile()
                         vault_ca_files.append(ca_file)
-                        ca_file.write(ca)
+                        ca_bytes = ca.encode('utf-8') if isinstance(ca, str) else bytes(ca)
+                        ca_file.write(ca_bytes)
                         ca_file.flush()
                         verify = ca_file.name
                     vault_client = Vault(url, namespace, version, role_id, secret_id, verify=verify)

@@ -14,6 +14,14 @@ REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE to a mounted PEM bundle containing the trus
 CA certificates required by GitHub, internal clusters, and Cachet. These clients
 do not disable verification to accommodate untrusted certificates.
 
+For chart deployments, set `general.ca_bundle_pem` to the Base64-encoded PEM
+certificates of the internal root and intermediate CAs. The chart combines these
+with the image's public CAs and, when mounted, the Kubernetes service-account CA.
+API, GitHub Trigger/Review, Checker and optional Cachet containers use this bundle;
+Job Runner prepares its own bundle for Requests and Git HTTPS. CA configuration
+changes restart the service pods. Keep `general.dont_check_certificates` set to
+`false` to also retain Git checkout and webhook certificate verification.
+
 A project's Vault CA applies to AppRole authentication, token lookup and creation,
 and secret reads. Without a project CA, Vault uses the normal trusted CA bundle.
 Temporary project CA files are removed after the job-data response, including
